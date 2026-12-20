@@ -1,0 +1,11 @@
+abstract interface class DeviceEngine {
+  static const gemma = 'gemma-4-E2B-it.litertlm', asr = 'ggml-base.bin';
+  Future<void> stopSpeech();
+  Future<void> cancelRecording();
+  Future<void> start();
+  Future<String> finish(bool incoming);
+  Future<String> infer(String query);
+  Future<void> speak(String text, bool english);
+  Future<void> install(String name);
+  Future<bool> exists(String name);
+}

@@ -1,0 +1,28 @@
+beforeSettings { settings ->
+ if (settings.settingsDir.name != "android") return
+  settings.pluginManagement.repositories {
+    maven { url='https://maven.aliyun.com/repository/google'; content { includeGroupByRegex('com[.]android.*'); includeGroupByRegex('androidx.*') } }
+    maven { url='https://repo.huaweicloud.com/repository/maven/' }
+  }
+}
+allprojects {
+ if (project.rootDir.name != "android") return
+ repositories {
+    maven { url='https://maven.aliyun.com/repository/google'; content { includeGroupByRegex('com[.]android.*'); includeGroupByRegex('androidx.*') } }
+    maven { url='https://repo.huaweicloud.com/repository/maven/' }
+ }
+}
+beforeSettings { s ->
+  if (s.settingsDir.name == "gradle") s.dependencyResolutionManagement.repositories {
+    maven { url='https://maven.aliyun.com/repository/google'; content {includeGroupByRegex('androidx.*');includeGroupByRegex('com[.]android.*')} }
+    maven { url='https://repo.huaweicloud.com/repository/maven/' }
+  }
+}
+beforeProject { p ->
+ if(p.rootDir.name == "android") {
+ p.buildscript.repositories {
+ maven { url='https://maven.aliyun.com/repository/google'; content {includeGroupByRegex('androidx.*');includeGroupByRegex('com[.]android.*')} }
+ maven { url='https://repo.huaweicloud.com/repository/maven/' }
+ }
+ }
+}

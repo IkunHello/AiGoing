@@ -1,0 +1,9 @@
+.dart_tool/
+.flutter-plugins*
+build/
+*.iml
+.idea/
+.DS_Store
+*.litertlm
+*.bin
+*.wav
