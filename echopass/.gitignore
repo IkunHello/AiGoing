@@ -7,3 +7,5 @@ build/
 *.litertlm
 *.bin
 *.wav
+
+/assets/models/*.chunk

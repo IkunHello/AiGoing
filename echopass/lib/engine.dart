@@ -2,7 +2,7 @@ import 'package:echo_ui/port.dart';
 import 'dart:io';
 import 'package:flutter_gemma/flutter_gemma.dart';
 import 'package:whisper_ggml_plus/whisper_ggml_plus.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
@@ -18,29 +18,57 @@ class NativeEngine implements DeviceEngine {
   late final tts = FlutterTts();
   InferenceModel? model;
   Future<void>? init;
+  static const sizes = {gemma: 2481831936, asr: 147951465};
+  final _pending = <String, Future<void>>{};
+
   Future<File> file(String name) async =>
-      File('${(await getApplicationSupportDirectory()).path}/$name');
-  Future<bool> exists(String name) async => (await file(name)).exists();
-  Future<void> install(String name) async {
-    final files = await FilePicker.platform.pickFiles();
-    if (files == null || files.files.isEmpty) return;
-    final f = files.files.single;
-    if (f.name != name || f.path == null) throw '请选择 $name';
+      File('${(await getApplicationSupportDirectory()).path}/bundled-v1/$name');
+
+  Future<bool> exists(String name) async {
     final target = await file(name);
+    return await target.exists() && await target.length() == sizes[name];
+  }
+
+  Future<void> install(String name) => _pending.putIfAbsent(
+    name,
+    () => _prepare(name).whenComplete(() {
+      _pending.remove(name);
+    }),
+  );
+
+  Future<void> _prepare(String name) async {
+    if (await exists(name)) return;
+    final size = sizes[name]!;
+    final target = await file(name);
+    await target.parent.create(recursive: true);
     final temp = File('${target.path}.part');
     try {
-      await File(f.path!).copy(temp.path);
-      if (await temp.length() != f.size ||
-          f.size < (name == gemma ? 2000000000 : 100000000))
-        throw '文件大小异常';
+      final output = await temp.open(mode: FileMode.write);
+      try {
+        const chunk = 1 << 24;
+        for (var offset = 0; offset < size; offset += chunk) {
+          final index = (offset ~/ chunk).toString().padLeft(3, '0');
+          final data = await rootBundle.load('assets/models/$name.$index.chunk');
+          if (data.lengthInBytes != (size - offset).clamp(0, chunk)) {
+            throw '内置模型不完整，请重新安装应用';
+          }
+          await output.writeFrom(
+            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          );
+        }
+      } finally {
+        await output.close();
+      }
       await temp.rename(target.path);
+    } on FileSystemException {
+      throw '无法写入模型，请检查可用存储空间后重试';
     } finally {
       if (await temp.exists()) await temp.delete();
     }
   }
 
   Future<String> infer(String query) async {
-    if (!await exists(gemma)) throw '请先在「离线包」导入 Gemma 4';
+    await install(gemma);
     if (model == null) {
       await (init ??= FlutterGemma.initialize());
       await FlutterGemma.installModel(
@@ -61,7 +89,6 @@ class NativeEngine implements DeviceEngine {
   }
 
   Future<void> start() async {
-    if (!await exists(asr) || !await exists(gemma)) throw '请先在「离线包」导入两个模型';
     await tts.stop();
     if (!await recorder.hasPermission()) throw '需要麦克风权限，也可以打字翻译';
     await recorder.start(
@@ -79,6 +106,7 @@ class NativeEngine implements DeviceEngine {
     if (path == null) throw '录音已中断';
     const whisper = Whisper(model: WhisperModel.base);
     try {
+      await install(asr);
       final result = await whisper.transcribe(
         modelPath: (await file(asr)).path,
         transcribeRequest: TranscribeRequest(

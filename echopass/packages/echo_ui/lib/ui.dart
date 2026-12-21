@@ -274,12 +274,12 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
           FutureBuilder(
             future: engine.exists(name),
             builder: (context, snap) => snap.data == true
-                ? const Text('文件已导入 · 首次使用时加载', style: TextStyle(color: mint))
+                ? const Text('内置模型已就绪', style: TextStyle(color: mint))
                 : OutlinedButton(
                     onPressed: busy
                         ? null
-                        : () => run('导入中…', () => engine.install(name)),
-                    child: const Text('选择本地文件'),
+                        : () => run('正在准备内置模型…', () => engine.install(name)),
+                    child: const Text('提前准备内置模型'),
                   ),
           ),
         ],
@@ -395,7 +395,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                   for (final p in [...cards[scene]!, ...clarify]) phrase(p),
                 ] else ...[
                   const Text(
-                    '请导入可信来源的原始模型文件。文字翻译需要 Gemma，语音还需要 Whisper。快说卡无需模型。',
+                    '已内置翻译和语音识别模型，无需联网。首次使用会自动准备，请预留约 3 GB 可用空间。也可以在这里提前准备。',
                   ),
                   const SizedBox(height: 16),
                   pack(DeviceEngine.gemma, 'Gemma 4 E2B · 翻译与回复'),
