@@ -1,0 +1,16 @@
+[
+  {
+    "code": "general",
+    "name": "通用旅行",
+    "version": "1",
+    "bytes": 36864,
+    "sha256": "25633d3b39e24c98800d8cb4e5027865657aa8ca147902ed44b9d8240a27e198"
+  },
+  {
+    "code": "jp-tokyo",
+    "name": "东京",
+    "version": "1",
+    "bytes": 36864,
+    "sha256": "96a360de08ea7d23a85ad6d24de150285ef56857b60e3e6466f5b98e1ae0ac4e"
+  }
+]

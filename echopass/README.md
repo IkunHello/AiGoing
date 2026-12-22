@@ -1,44 +1,75 @@
-# EchoPass · 中英离线旅行副驾
+# EchoPass 开发与复现
 
-这是第一轮开发原型。使用 Flutter 3.38.9、Android API 24+ 或 iOS 16+。运行前准备 Android SDK 或完整 Xcode。构建前需安装 Python 3 和 curl。模型分块由脚本从 Hugging Face 下载并核验 SHA-256，不提交到 Git。
+[项目首页](../README.md) · [跨电脑交接](../HANDOFF.md) · [84 张界面](previews/v1.3/README.md)
+
+## 1. 新电脑先跑界面
+
+使用 Git、Flutter 3.38.9、Dart SDK ^3.10.8。以下从存放项目的父目录开始。首次获取依赖需要联网。UI 子包可在没有权重、手机和模拟器时开发。
 
 ```sh
-export PATH="$HOME/opt/echopass/flutter/bin:$PATH"
-export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
-export PUB_HOSTED_URL=https://pub.flutter-io.cn
-export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
-python tool/bundle_models.py
+git clone https://github.com/IkunHello/AiGoing.git
+cd AiGoing/echopass/packages/echo_ui
+flutter --version
+flutter doctor -v
 flutter pub get
-dart analyze
-(cd packages/echo_ui && flutter pub get && flutter test)
-dart packages/echo_ui/tool/check.dart
-flutter run
+dart analyze lib test
+flutter test --no-pub -j 1 -r expanded test/widget_test.dart test/turn_test.dart
+dart tool/check.dart
 ```
 
-## 首次使用
+原机环境变量为 `PUB_HOSTED_URL=https://pub.flutter-io.cn` 和 `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`，锁文件里有对应源地址。按本机网络设置。首次运行原生插件可能需要访问 GitHub。
 
-1. 无模型时打开「快说」，从七类场景的 70 张双语卡中选一句，点击进入外文大字页。朗读需要本机英语音色。
-2. 直接使用对话，或在「离线包」提前准备模型。首次使用从应用资源分块写入本地，完成后复用。模型资源约 2.63 GB，两个模型展开后另占约 2.63 GB。请在安装后预留至少 3 GB 空间。发布前需验证目标渠道的包体限制及真机安装。
-3. 在「对话」选择方向，输入短句并点击发送，或长按底部按钮录音。松手后转写，最长 30 秒。英语输入先翻译，再请求三组双语回复。中文输入只翻译。建议回复需核对后再点按。清空按钮可清除历史。
-4. 飞行模式冷启动重复以上流程。分别检查录音权限、静音、录音中切后台、缺音色、缺模型、连续 20 分钟发热及内存。未验证的机型不得标称完全离线可用。
+### 生成界面快照
 
-## 当前边界
+当前目录保持在 `echopass/packages/echo_ui/`。设置 `FLUTTER_ROOT` 指向实际 SDK 目录。以下 PowerShell 示例使用 SDK 的 flutter.bat。
 
-- `lib/engine.dart` 对接原生插件，`packages/echo_ui/lib/dialogue.dart` 管理提示词、卡片和输出校验。仅在内存保留最近两轮选择。没有用户账号或云端翻译。
-- 构建脚本固定上游版本和摘要，设备复用时检查大小。升级模型时需同步更新脚本、引擎大小和缓存版本。未做连续字幕、菜单 OCR、行程工具、数据库或支付。
-- 敏感词规则覆盖有限，回复可能有误。请勿用于医疗判断或自动回答出入境问题。系统音色是否完全离线需在目标设备验证。
-- `packages/echo_ui/test/widget_test.dart` 使用替身引擎验证界面，不衡量模型效果。发布前还需要真机测量延迟和隐私检查。
+```powershell
+$env:FLUTTER_ROOT = Split-Path (Split-Path (Get-Command flutter.bat).Source)
+flutter test --no-pub -j 1 -r expanded test/preview.dart
+```
 
-## Android 构建排障
+Windows 默认微软雅黑，macOS 默认苹方。其他环境可设置 `PREVIEW_FONT` 指向支持中英日文的字体文件。输出在 `echopass/build/light-preview/`，按 `names.json` 对应 0.png 到 83.png。仓库和 MasterGo 画板编号从 01 开始，更新时需加一。
 
-本机使用 JDK 17、Gradle 8.14、NDK 28.2.13676358 和 CMake 3.22.1。若 Google Maven 连接失败，可以从项目根目录执行以下命令，仅对该次构建启用阿里云和华为云 Maven 镜像。首次执行前需由 Flutter 生成本机的 android/local.properties。
+## 2. 主工程与数据库
+
+从上面的 UI 包回到 `echopass/`，运行以下命令。数据脚本使用 Python 3.10+ 和 SQLite FTS5。
 
 ```sh
-(cd android && ./gradlew -I ../tool/android-mirrors.gradle assembleDebug)
+cd ../..
+flutter pub get
+dart analyze lib test
+flutter test --no-pub --no-test-assets -j 1 -r expanded test/assistant_store_test.dart
+python -B tool/test_data.py
+python -B tool/build_city_pack.py
 ```
 
-## 界面预览
+数据库测试直接读取磁盘上的内置资料，跳过大型资源复制。flutter_gemma 和 sqlite3 的构建钩子可能首次下载主机原生库。Python 脚本生成 `build/samples/tokyo.sqlite` 测试样本。移动端安装的是 `assets/data/catalog.json` 登记的 `general.sqlite` 和 `jp-tokyo.sqlite`，修改后需更新版本、字节数和 SHA-256。
 
-[餐厅对话](previews/conversation.png) · [旅行快说](previews/phrases.png)
+## 3. 权重与真机构建
 
-预览由 Flutter 测试渲染，使用固定示例数据。在本机可通过 `cd packages/echo_ui && flutter test test/preview.dart` 重新生成。
+从这里起在 `echopass/` 下执行。安装 Python 与 curl 后运行 `python tool/bundle_models.py`。脚本从 Hugging Face 固定版本下载 Whisper Base 和 Gemma 4 E2B，分块核验整份模型的 SHA-256。预期为 9 + 148 个分块，共 2,629,783,401 字节。
+
+换机也可复制旧电脑 `echopass/assets/models/*.chunk` 至同一目录，再执行脚本校验。下载中断可重跑，临时缓存位于 `build/weights/`。如有摘要错误，仅隔离对应模型的异常分块，保留许可文件。模型在手机安装后首次展开另需约 2.63 GB，请预留至少 3 GB。系统离线朗读还需要对应音色。
+
+- Android 使用 JDK 17、compileSdk 36、minSdk 24、Gradle 8.14 和 AGP 8.11.1。原生依赖涉及 NDK 28.2.13676358 与 CMake 3.22.1。首次由 Flutter 生成本机配置。若缺少 Gradle 启动文件，可用已安装的 Gradle 8.14 在 android 目录执行 `gradle wrapper --gradle-version 8.14 --distribution-type bin`，保留已有分发摘要。可选镜像脚本为 `tool/android-mirrors.gradle`。
+- iOS 目标 16.0+，需要 macOS、完整 Xcode、CocoaPods 和设备签名。
+- 使用 `flutter devices` 查找 USB 真机，执行 `flutter run -d <设备ID>`。安卓 ARM64 调试构建可用 `flutter build apk --debug --target-platform android-arm64`。这些为待验证路径，Android release 当前仍使用调试签名。
+
+## 4. 可选 Windows 桌面体验
+
+`Preview.cmd` 启动独立 Python/Tk 原型，最新移动端视觉以第 1 节为准。原机 Python 3.10、LiteRT LM 0.20.1、CPU 两线程。先准备第 3 节的权重，然后执行 `python -m pip install --target ../.dev/lm litert-lm==0.20.1`。
+
+在 `echopass/` 下用 Python 运行以下代码，额外占用约 2.48 GB。
+
+```python
+from pathlib import Path
+import shutil
+parts = sorted(Path('assets/models').glob('gemma-4-E2B-it.litertlm.*.chunk'))
+assert len(parts) == 148
+with Path('../.dev/gemma.litertlm').open('wb') as out:
+    for part in parts:
+        with part.open('rb') as src:
+            shutil.copyfileobj(src, out)
+```
+
+执行 `python tool/local_ai.py` 验证推理。双击 `Preview.cmd` 打开桌面窗口。Python 原型与 Flutter 移动端的交互、历史记录各自独立。

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:echo_ui/assistant_data.dart';
 import 'package:echo_ui/port.dart';
 import 'dart:io';
 import 'package:flutter_gemma/flutter_gemma.dart';
@@ -7,7 +9,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
-class NativeEngine implements DeviceEngine {
+class NativeEngine implements DeviceEngine, ChatEngine {
   static const gemma = DeviceEngine.gemma, asr = DeviceEngine.asr;
   Future<void> stopSpeech() async {
     await tts.stop();
@@ -48,7 +50,9 @@ class NativeEngine implements DeviceEngine {
         const chunk = 1 << 24;
         for (var offset = 0; offset < size; offset += chunk) {
           final index = (offset ~/ chunk).toString().padLeft(3, '0');
-          final data = await rootBundle.load('assets/models/$name.$index.chunk');
+          final data = await rootBundle.load(
+            'assets/models/$name.$index.chunk',
+          );
           if (data.lengthInBytes != (size - offset).clamp(0, chunk)) {
             throw '内置模型不完整，请重新安装应用';
           }
@@ -67,7 +71,39 @@ class NativeEngine implements DeviceEngine {
     }
   }
 
-  Future<String> infer(String query) async {
+  Timer? _idle;
+  InferenceModelSession? _session;
+  bool _working = false, _cancelled = false, _unload = false;
+  Future<void>? _closing;
+
+  @override
+  Future<void> interrupt() async {
+    _cancelled = true;
+    try {
+      await _session?.stopGeneration();
+    } catch (_) {
+      // Some backends finish before the stop request arrives.
+    }
+  }
+
+  @override
+  Future<void> release() async {
+    _idle?.cancel();
+    if (_working) {
+      _unload = true;
+      await interrupt();
+      return;
+    }
+    final loaded = model;
+    model = null;
+    if (loaded != null)
+      _closing = loaded.close().whenComplete(() {
+        _closing = null;
+      });
+    await _closing;
+  }
+
+  Future<void> _load() async {
     await install(gemma);
     if (model == null) {
       await (init ??= FlutterGemma.initialize());
@@ -77,14 +113,79 @@ class NativeEngine implements DeviceEngine {
       ).fromFile((await file(gemma)).path).install();
       model = await FlutterGemma.getActiveModel(maxTokens: 2048);
     }
-    final session = await model!.createSession(temperature: 0.2);
+  }
+
+  @override
+  Stream<String> generate(List<String> prompts) => _run(prompts, chat: true);
+
+  @override
+  Future<String> infer(String query) async {
+    final answer = (await _run([query], chat: false).join()).trim();
+    if (answer.isEmpty) throw '未能翻译，请重试';
+    return answer;
+  }
+
+  Stream<String> _run(List<String> prompts, {required bool chat}) async* {
+    if (_working) throw '上一个请求正在结束，请稍后再试';
+    _working = true;
+    _idle?.cancel();
+    _cancelled = false;
+    _unload = false;
     try {
-      await session.addQueryChunk(Message.text(text: query, isUser: true));
-      final result = (await session.getResponse()).trim();
-      if (result.isEmpty) throw '未能翻译，请重试';
-      return result;
+      await _closing;
+      if (chat) {
+        final reason = await const MethodChannel(
+          'echopass/resources',
+        ).invokeMethod<String>('limit');
+        if (reason != null) throw reason;
+      }
+      if (_cancelled) return;
+      await _load();
+      if (_cancelled) return;
+      final session = await model!.createSession(
+        temperature: chat ? 0.45 : 0.2,
+      );
+      _session = session;
+      String? selected;
+      for (final prompt in prompts) {
+        if (_cancelled) return;
+        if (!chat ||
+            (prompt.runes.length <= 1250 &&
+                await session.sizeInTokens(prompt) <= 1536)) {
+          selected = prompt;
+          break;
+        }
+      }
+      if (selected == null) throw '内容过长，请缩短问题后再试';
+      await session.addQueryChunk(Message.text(text: selected, isUser: true));
+      if (_cancelled) return;
+      if (!chat) {
+        yield await session.getResponse();
+      } else {
+        var remaining = 480;
+        await for (final piece in session.getResponseAsync()) {
+          if (_cancelled) break;
+          final chunk = String.fromCharCodes(piece.runes.take(remaining));
+          remaining -= chunk.runes.length;
+          if (chunk.isNotEmpty) yield chunk;
+          if (remaining <= 0) {
+            await interrupt();
+            break;
+          }
+        }
+      }
     } finally {
-      await session.close();
+      try {
+        await _session?.close();
+      } finally {
+        _session = null;
+        _working = false;
+        if (_unload) {
+          await release();
+        } else {
+          _idle = Timer(const Duration(minutes: 2), release);
+        }
+      }
     }
   }
 

@@ -1,5 +1,30 @@
 package app.echopass.mobile
 
+import android.app.ActivityManager
+import android.os.Build
+import android.os.PowerManager
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "echopass/resources")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "limit") {
+                    result.notImplemented()
+                } else {
+                    val memory = ActivityManager.MemoryInfo()
+                    getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+                    val hot = Build.VERSION.SDK_INT >= 29 &&
+                        getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+                    result.success(when {
+                        hot -> "设备温度较高，已暂停生成"
+                        memory.lowMemory || memory.totalMem <= 4294967296L -> "可用内存不足，已切换到离线资料"
+                        else -> null
+                    })
+                }
+            }
+    }
+}

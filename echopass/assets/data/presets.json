@@ -1,0 +1,188 @@
+{
+  "en": {
+    "nights": {
+      "mode": "number",
+      "label_zh": "住宿晚数",
+      "unit_zh": "晚",
+      "min": 1,
+      "max": 30,
+      "step": 1,
+      "default": 1,
+      "template_singular": "Just one night, please.",
+      "template_plural": "{value} nights, please."
+    },
+    "steak_doneness": {
+      "mode": "scale",
+      "label_zh": "牛排熟度",
+      "default_index": 1,
+      "options": [
+        {
+          "zh": "三分熟",
+          "target": "Medium rare, please."
+        },
+        {
+          "zh": "五分熟",
+          "target": "Medium, please."
+        },
+        {
+          "zh": "七分熟",
+          "target": "Medium well, please."
+        },
+        {
+          "zh": "全熟",
+          "target": "Well done, please."
+        }
+      ]
+    },
+    "people": {
+      "mode": "number",
+      "label_zh": "人数",
+      "unit_zh": "位",
+      "min": 1,
+      "max": 20,
+      "step": 1,
+      "default": 1,
+      "template_singular": "A table for one, please.",
+      "template_plural": "A table for {value}, please."
+    },
+    "days": {
+      "mode": "number",
+      "label_zh": "停留",
+      "unit_zh": "天",
+      "min": 1,
+      "max": 90,
+      "step": 1,
+      "default": 1,
+      "template_singular": "I will stay for one day.",
+      "template_plural": "I will stay for {value} days."
+    },
+    "portions": {
+      "mode": "number",
+      "label_zh": "份数",
+      "unit_zh": "份",
+      "min": 1,
+      "max": 20,
+      "step": 1,
+      "default": 1,
+      "template_singular": "One portion, please.",
+      "template_plural": "{value} portions, please."
+    },
+    "cups": {
+      "mode": "number",
+      "label_zh": "饮品",
+      "unit_zh": "杯",
+      "min": 1,
+      "max": 20,
+      "step": 1,
+      "default": 1,
+      "template_singular": "One cup, please.",
+      "template_plural": "{value} cups, please."
+    },
+    "key_cards": {
+      "mode": "number",
+      "label_zh": "房卡",
+      "unit_zh": "张",
+      "min": 1,
+      "max": 8,
+      "step": 1,
+      "default": 1,
+      "template_singular": "One key card, please.",
+      "template_plural": "{value} key cards, please."
+    },
+    "time": {
+      "mode": "number",
+      "label_zh": "时间",
+      "unit_zh": "分钟",
+      "min": 0,
+      "max": 1410,
+      "step": 30,
+      "default": 420,
+      "template_singular": "At {value}, please.",
+      "template_plural": "At {value}, please."
+    },
+    "spiciness": {
+      "mode": "scale",
+      "label_zh": "辣度",
+      "default_index": 1,
+      "options": [
+        {
+          "zh": "不辣",
+          "target": "Not spicy, please."
+        },
+        {
+          "zh": "微辣",
+          "target": "Mild, please."
+        },
+        {
+          "zh": "中辣",
+          "target": "Medium spicy, please."
+        },
+        {
+          "zh": "很辣",
+          "target": "Very spicy, please."
+        }
+      ]
+    },
+    "ice_level": {
+      "mode": "scale",
+      "label_zh": "冰量",
+      "default_index": 1,
+      "options": [
+        {
+          "zh": "去冰",
+          "target": "No ice, please."
+        },
+        {
+          "zh": "少冰",
+          "target": "Less ice, please."
+        },
+        {
+          "zh": "正常",
+          "target": "Regular ice, please."
+        },
+        {
+          "zh": "多冰",
+          "target": "Extra ice, please."
+        }
+      ]
+    },
+    "sweetness": {
+      "mode": "scale",
+      "label_zh": "甜度",
+      "default_index": 1,
+      "options": [
+        {
+          "zh": "无糖",
+          "target": "No sugar, please."
+        },
+        {
+          "zh": "少糖",
+          "target": "Less sugar, please."
+        },
+        {
+          "zh": "正常",
+          "target": "Regular sweetness, please."
+        }
+      ]
+    },
+    "massage_strength": {
+      "mode": "scale",
+      "label_zh": "按摩力度",
+      "default_index": 1,
+      "options": [
+        {
+          "zh": "轻柔",
+          "target": "Light pressure, please."
+        },
+        {
+          "zh": "适中",
+          "target": "Medium pressure, please."
+        },
+        {
+          "zh": "用力",
+          "target": "Firm pressure, please."
+        }
+      ]
+    }
+  }
+}

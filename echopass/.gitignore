@@ -9,3 +9,5 @@ build/
 *.wav
 
 /assets/models/*.chunk
+
+__pycache__/

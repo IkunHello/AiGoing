@@ -1,0 +1,8 @@
+{
+  "code":"jp-tokyo","city":"东京","country":"日本","version":"fixture-1","date":"2026-12-01",
+  "items":[
+    {"category":"transport","area":"羽田机场","title":"羽田机场进城","terms":["羽田机场","羽田","机场","市区","进城","交通","买票"],"content":"测试样本：先确认所在航站楼，再向服务台询问前往市区的交通方式。","source":"fixture:airport","license":"test-only"},
+    {"category":"food","area":"新宿","title":"新宿拉面点餐","terms":["新宿","拉面","点餐","餐厅"],"content":"测试样本：点餐前可确认菜单是否提供其他语言版本。","source":"fixture:food","license":"test-only"},
+    {"category":"shopping_tax","area":"东京","title":"购物退税咨询","terms":["购物","退税","免税"],"content":"测试样本：付款前先询问店员是否提供退税服务。","source":"fixture:tax","license":"test-only"}
+  ]
+}

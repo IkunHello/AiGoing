@@ -9,8 +9,9 @@ class FakeEngine implements DeviceEngine {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
   @override
-  Future<String> infer(String query) async =>
-      query.contains('JSON array') ? good : '您想坐哪里？';
+  Future<String> infer(String query) async => query.contains('quick_replies')
+      ? '{"translation":"您想坐哪里？","quick_replies":$good}'
+      : '您想坐哪里？';
 }
 
 const good =
@@ -47,11 +48,13 @@ void main() {
       ),
     );
     await tester.enterText(find.byType(TextField), 'Where do you want to sit?');
+    await tester.pump();
     await tester.tap(find.byTooltip('翻译'));
     await tester.pumpAndSettle();
     expect(find.text('您想坐哪里？'), findsOneWidget);
     expect(find.text('建议回复 · 点击朗读'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Any allergies?');
+    await tester.pump();
     await tester.tap(find.byTooltip('翻译'));
     await tester.pumpAndSettle();
     expect(find.text('常用澄清句'), findsOneWidget);
