@@ -7,6 +7,9 @@ import 'assistant.dart';
 import 'assistant_data.dart';
 import 'turn.dart';
 import 'light.dart';
+import 'travel_tools.dart';
+
+final hotelCards = Provider<HotelCardStore?>((ref) => null);
 
 final presets = Provider<Json>((ref) => {});
 
@@ -69,14 +72,58 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
   List<Phrase> replies = [];
   final history = <Phrase>[];
   List<Adjustment> controls = [];
+  CardKind? suggestedCard;
+  String? selectionScene;
+  bool redactedResult = false;
+  bool resultNeedsReview = false;
+  final countedReplies = <Phrase>{};
   final scroll = ScrollController();
   final focus = FocusNode();
   bool manualDirection = false;
   Timer? limit;
+  late Future<({bool text, bool voice, bool speech})> readiness;
+  bool tapRecording = false;
+  bool showTrialHint = false;
+  bool resultIncoming = true;
+  bool microphoneError = false;
+  bool recordingError = false;
+  bool retryEnglish = true;
+  bool preparing = false;
+  final recent = <Phrase>[];
+  String phraseFilter = '';
+
+  Future<({bool text, bool voice, bool speech})> checkReadiness() async {
+    Future<bool> check(Future<bool> Function() action) async {
+      try {
+        return await action();
+      } catch (_) {
+        return false;
+      }
+    }
+
+    final text = await check(() => engine.exists(DeviceEngine.gemma));
+    final voice = await check(() => engine.exists(DeviceEngine.asr));
+    final checks = engine;
+    final speech =
+        checks is OfflineChecks &&
+        await check(() => (checks as OfflineChecks).hasLocalVoice(true)) &&
+        await check(() => (checks as OfflineChecks).hasLocalVoice(false));
+    return (text: text, voice: text && voice, speech: speech);
+  }
+
+  void refreshReadiness() {
+    if (mounted) {
+      setState(() {
+        readiness = checkReadiness();
+      });
+    }
+  }
+
   bool get busy => status.isNotEmpty;
   @override
   void initState() {
     super.initState();
+    readiness = checkReadiness();
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -103,10 +150,12 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
         setState(() {
           status = '';
           error = '录音已取消';
+          recordingError = true;
         });
       }
     } else if (state == AppLifecycleState.resumed) {
       muted = false;
+      refreshReadiness();
     }
   }
 
@@ -115,6 +164,8 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     setState(() {
       status = label;
       error = '';
+      recordingError = false;
+      microphoneError = false;
     });
     try {
       await job();
@@ -130,6 +181,11 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     original = '';
     replies = [];
     controls = [];
+    suggestedCard = null;
+    selectionScene = null;
+    redactedResult = false;
+    resultNeedsReview = false;
+    countedReplies.clear();
     error = '';
   }
 
@@ -137,78 +193,122 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     if (text.trim().isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final source = text.trim();
+    final hints = incoming ? localPresets(source) : <String>[];
+    final initialCard = incoming ? cardIntent(source) : null;
+    final effectiveScene = replyScene(scene, hints, initialCard);
     final hotelQuestion =
+        hints.contains('nights') &&
         !['机场', '急诊', '求助'].contains(scene) &&
-        RegExp(
-          r'^how many nights (?:will you stay|are you staying)\??$',
+        !RegExp(
+          r'\b(passport|immigration|customs|visa|border|purpose of)\b',
           caseSensitive: false,
         ).hasMatch(source);
     final restricted = sensitive(source, scene) && !hotelQuestion;
     final dictionary = ref.read(presets);
-    setState(() {
-      clear();
-      original = source;
-      status = '翻译中…';
-    });
-    if (scroll.hasClients) scroll.jumpTo(0);
-    final structured = incoming && !restricted;
+    final store = ref.read(travelTools);
+    ReplyStyle? preferred;
+    var modelSource = source;
+    var modelHistory = history;
+    if (store != null) {
+      final saved = store.cards();
+      modelSource = redactCardValues(source, saved);
+      modelHistory = [
+        for (final (question, reply) in history)
+          (redactCardValues(question, saved), redactCardValues(reply, saved)),
+      ];
+      if (incoming && !restricted && modelSource == source) {
+        try {
+          preferred = store.preferredStyle(effectiveScene);
+        } catch (_) {
+          // Translation remains available if personalization cannot be read.
+        }
+      }
+    }
+    setState(() => status = '翻译中…');
+    final structured = incoming && !restricted && modelSource == source;
     final query = structured
         ? incomingPrompt(
-            source,
+            modelSource,
             dictionary.keys,
-            scene: scene,
-            history: history,
+            scene: effectiveScene,
+            history: modelHistory,
+            preferred: preferred,
           )
-        : prompt(source, incoming, scene, restricted ? [] : history, false);
-    final raw = await engine.infer(query);
+        : prompt(modelSource, incoming, scene, [], false);
+    String? raw;
+    String? inferenceError;
+    try {
+      raw = await engine.infer(query);
+    } catch (failure) {
+      if (initialCard == null && (restricted || hints.isEmpty || !incoming))
+        rethrow;
+      inferenceError = failure is String ? failure : '翻译暂不可用';
+    } finally {
+      refreshReadiness();
+    }
     if (!mounted) return;
-    final turn = structured ? parseTurn(raw, dictionary) : null;
-    translation = turn?.translation ?? raw.trim();
+    clear();
+    original = source;
+    resultIncoming = incoming;
+    if (scroll.hasClients) scroll.jumpTo(0);
+    final turn = structured && raw != null ? parseTurn(raw, dictionary) : null;
+    translation = (turn?.translation ?? raw?.trim() ?? '').replaceAll(
+      privateCardMarker,
+      '［本地资料］',
+    );
+    redactedResult = modelSource != source;
+    suggestedCard = incoming ? cardIntent(source, turn?.card) : null;
     if (translation.isEmpty) {
-      replies = clarify;
-      error = '未能翻译，请重试';
+      if (structured) controls = adjustmentsFor(hints, dictionary, []);
+      replies = incoming ? clarify.take(controls.isEmpty ? 3 : 2).toList() : [];
+      error = inferenceError ?? '未能翻译，请重试';
       return;
     }
     input.clear();
     manualDirection = false;
-    if (needsReview(source, translation)) {
+    resultNeedsReview = needsReview(modelSource, translation);
+    if (resultNeedsReview) {
       error = '原文和译文的数字不一致，请核对后重新翻译';
       input.text = source;
       return;
     }
     if (!incoming) return;
-    if (restricted) {
+    if (restricted || redactedResult) {
       replies = clarify;
       return;
     }
-    controls = turn!.controls;
-    if (hotelQuestion && controls.isEmpty && dictionary.containsKey('nights')) {
-      controls = [
-        Adjustment.parse({'preset': 'nights'}, dictionary),
-      ];
-    }
-    replies = turn.replies.take(controls.isEmpty ? 3 : 2).toList();
+    controls = adjustmentsFor(hints, dictionary, turn!.controls);
+    selectionScene = effectiveScene;
+    replies = preferredReplies(
+      turn.replies,
+      preferred,
+    ).take(controls.isEmpty ? 3 : 2).toList();
   }
 
-  Future<void> begin(bool english) async {
+  Future<void> begin(bool english, {bool byTap = false}) async {
     if (busy) return;
     focus.unfocus();
-    clear();
-    manualDirection = false;
-    incoming = english;
-    input.clear();
+    showTrialHint = false;
+    tapRecording = byTap;
+    retryEnglish = english;
     held = true;
     await run('准备麦克风…', () async {
-      await engine.start();
+      try {
+        await engine.start();
+      } catch (e) {
+        recordingError = true;
+        microphoneError = e.toString().contains('麦克风权限');
+        rethrow;
+      }
       if (!held || muted || !mounted) {
         await engine.cancelRecording();
         return;
       }
-      clear();
       recording = true;
       limit = Timer(const Duration(seconds: 30), finish);
     });
-    if (recording && mounted) setState(() => status = '正在听，松开翻译');
+    if (recording && mounted)
+      setState(() => status = tapRecording ? '正在录音，点按翻译' : '正在录音，松开翻译');
   }
 
   void finish() {
@@ -218,8 +318,17 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     recording = false;
     status = '';
     run('识别中…', () async {
-      final text = await engine.finish(incoming);
+      final String text;
+      try {
+        text = await engine.finish(retryEnglish);
+      } catch (_) {
+        recordingError = true;
+        rethrow;
+      } finally {
+        refreshReadiness();
+      }
       if (!mounted) return;
+      incoming = retryEnglish;
       input.text = text;
       await translate(text);
     });
@@ -245,11 +354,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> showText(
-    String text, {
-    bool english = true,
-    bool play = true,
-  }) async {
+  Future<void> showText(String text, {bool english = true}) async {
     if (busy) return;
     focus.unfocus();
     final route = Navigator.push(
@@ -276,21 +381,21 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
               padding: const EdgeInsets.all(20),
               child: FilledButton.icon(
                 onPressed: () => speak(text, english: english),
-                icon: Icon(play ? Icons.replay : Icons.volume_up_rounded),
-                label: Text(play ? '再播一次' : '朗读'),
+                icon: const Icon(Icons.volume_up_rounded),
+                label: const Text('朗读'),
               ),
             ),
           ),
         ),
       ),
     );
-    if (play) unawaited(speak(text, english: english));
     await route;
     await engine.stopSpeech();
   }
 
   void changeTab(int index) {
     if (busy) return;
+    if (index == 2) refreshReadiness();
     focus.unfocus();
     setState(() {
       tab = index;
@@ -327,7 +432,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
             const VoiceOrb(),
             const SizedBox(height: 17),
             const Text(
-              '你好，想说点什么？',
+              '面对面对话',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: ink,
@@ -359,6 +464,13 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
               spacing: 8,
               runSpacing: 9,
               children: [
+                if (ref.watch(hotelCards) != null ||
+                    ref.watch(travelTools) != null)
+                  OutlinedButton.icon(
+                    onPressed: openHotel,
+                    icon: const Icon(Icons.hotel_outlined),
+                    label: const Text('酒店名片'),
+                  ),
                 for (final (icon, color, text, category) in examples)
                   DecoratedBox(
                     decoration: glass(),
@@ -434,7 +546,8 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
   }
 
   Widget result() {
-    final mismatch = needsReview(original, translation);
+    final mismatch = resultNeedsReview;
+    final canShareTranslation = !mismatch && !redactedResult;
     return ListView(
       controller: scroll,
       padding: const EdgeInsets.fromLTRB(21, 23, 21, 18),
@@ -444,7 +557,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
             const Icon(Icons.graphic_eq, size: 18, color: blue),
             const SizedBox(width: 8),
             Text(
-              incoming ? '对方 · 英语' : '我 · 中文',
+              resultIncoming ? '对方 · 英语' : '我 · 中文',
               style: const TextStyle(fontSize: 13, color: mutedText),
             ),
           ],
@@ -463,9 +576,9 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
             children: [
               Expanded(
                 child: InkWell(
-                  onTap: mismatch
+                  onTap: !canShareTranslation
                       ? null
-                      : () => showText(translation, english: !incoming),
+                      : () => showText(translation, english: !resultIncoming),
                   child: Text(
                     translation,
                     style: const TextStyle(
@@ -478,22 +591,33 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
               ),
               IconButton(
                 tooltip: '朗读译文',
-                onPressed: mismatch
+                onPressed: !canShareTranslation
                     ? null
-                    : () => speak(translation, english: !incoming),
+                    : () => speak(translation, english: !resultIncoming),
                 icon: const Icon(Icons.volume_up_outlined, color: mutedText),
               ),
             ],
           ),
-        if (!incoming && !mismatch && translation.isNotEmpty)
+        if (redactedResult) const Text('本地资料已隐藏。请用随身卡出示准确原文。'),
+        if (mismatch)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: editOriginal,
+              child: const Text('改原文'),
+            ),
+          ),
+        if (!resultIncoming && canShareTranslation && translation.isNotEmpty)
           Align(
             alignment: Alignment.centerLeft,
             child: OutlinedButton.icon(
-              onPressed: () => showText(translation, play: false),
+              onPressed: () => showText(translation),
               icon: const Icon(Icons.fullscreen),
               label: const Text('大字展示'),
             ),
           ),
+        if (suggestedCard != null && ref.watch(travelTools) != null)
+          _cardSuggestion(suggestedCard!),
         for (final spec in controls)
           Padding(
             padding: const EdgeInsets.only(top: 22),
@@ -501,7 +625,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
               key: ObjectKey(spec),
               spec: spec,
               speak: speak,
-              show: (answer) => showText(answer, play: false),
+              show: (answer) => showText(answer),
             ),
           ),
         if (replies.isNotEmpty) ...[
@@ -510,7 +634,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
             identical(replies, clarify)
                 ? '常用澄清句'
                 : controls.isEmpty
-                ? '建议回复 · 点击朗读'
+                ? '建议回复'
                 : '其他回复',
             style: const TextStyle(color: mutedText, fontSize: 13),
           ),
@@ -520,21 +644,19 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
             runSpacing: 8,
             children: [
               for (final p in replies)
-                OutlinedButton.icon(
-                  iconAlignment: IconAlignment.end,
-                  icon: const Icon(
-                    Icons.volume_up_rounded,
-                    size: 15,
-                    color: mutedText,
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(p.$1),
+                  subtitle: Text(
+                    p.$2,
+                    style: const TextStyle(color: mutedText),
                   ),
-                  onPressed: () {
-                    if (!sensitive(original, scene)) {
-                      history.add((original, p.$2));
-                      if (history.length > 2) history.removeAt(0);
-                    }
-                    showText(p.$2);
-                  },
-                  label: Text(p.$1),
+                  onTap: () => usePhrase(p, reply: true),
+                  trailing: IconButton(
+                    tooltip: '朗读 ${p.$1}',
+                    icon: const Icon(Icons.volume_up_outlined, color: blue),
+                    onPressed: () => usePhrase(p, reply: true, read: true),
+                  ),
                 ),
             ],
           ),
@@ -618,21 +740,35 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(height: 12),
+          const Text(
+            '按住说，松开翻译 · 也可点按录音',
+            style: TextStyle(color: mutedText, fontSize: 12),
+          ),
+          const SizedBox(height: 5),
           Row(
             children: [
               for (final en in [false, true]) ...[
                 if (en) const SizedBox(width: 11),
                 VoiceKey(
                   english: en,
-                  active: recording && incoming == en,
+                  active: recording && retryEnglish == en,
+                  tapMode: tapRecording,
+                  enabled: !busy || (recording && retryEnglish == en),
+                  tap: () {
+                    if (recording && retryEnglish == en && tapRecording) {
+                      finish();
+                    } else if (!busy) {
+                      begin(en, byTap: true);
+                    }
+                  },
                   begin: () {
                     if (!busy) begin(en);
                   },
                   end: () {
-                    if (incoming == en) finish();
+                    if (retryEnglish == en && !tapRecording) finish();
                   },
                   cancel: () {
-                    if (incoming == en) cancel();
+                    if (retryEnglish == en && !tapRecording) cancel();
                   },
                 ),
               ],
@@ -658,11 +794,8 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
         builder: (ctx) => AssistantPage(
           engine: engine,
           store: store,
-          showText: (text) => showText(
-            text,
-            english: !RegExp(r'[一-龥]').hasMatch(text),
-            play: false,
-          ),
+          showText: (text) =>
+              showText(text, english: !RegExp(r'[一-龥]').hasMatch(text)),
           translate: (text) {
             if (text.runes.length > 400) {
               ScaffoldMessenger.of(ctx).showSnackBar(
@@ -682,74 +815,286 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  void editOriginal() {
+    if (input.text.isEmpty && original.isNotEmpty && !recordingError) {
+      input.text = original;
+    }
+    setState(() => error = '');
+    focus.requestFocus();
+  }
+
+  Future<void> openMicrophoneSettings() async {
+    final checks = engine as OfflineChecks;
+    try {
+      if (await checks.openMicrophoneSettings()) return;
+    } catch (_) {
+      // Some devices do not expose an application settings page.
+    }
+    if (mounted) setState(() => error = '请在系统设置中允许 EchoPass 使用麦克风');
+  }
+
+  void usePhrase(Phrase phrase, {bool read = false, bool reply = false}) {
+    if (busy) return;
+    if (reply && selectionScene != null) {
+      if (countedReplies.add(phrase)) {
+        try {
+          ref
+              .read(travelTools)
+              ?.recordSelection(selectionScene!, replyStyle(phrase));
+        } catch (_) {
+          // A write failure must not prevent showing the selected reply.
+        }
+      }
+      if (history.isEmpty || history.last != (original, phrase.$2)) {
+        history.add((original, phrase.$2));
+        if (history.length > 2) history.removeAt(0);
+      }
+    }
+    setState(() {
+      recent.remove(phrase);
+      recent.insert(0, phrase);
+      if (recent.length > 10) recent.removeLast();
+    });
+    if (read) {
+      speak(phrase.$2);
+    } else {
+      showText(phrase.$2);
+    }
+  }
+
+  Widget _cardSuggestion(CardKind kind) {
+    final store = ref.watch(travelTools)!;
+    final hasCards = store.cards(kind: kind).isNotEmpty;
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.badge_outlined, color: blue),
+        title: Text(kind.label),
+        subtitle: Text(hasCards ? '点按选择要出示的卡片' : '可添加要出示的资料'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => openTravelCards(kind: kind, showSingle: true),
+      ),
+    );
+  }
+
+  Future<void> openTravelCards({
+    CardKind? kind,
+    bool showSingle = false,
+  }) async {
+    final store = ref.read(travelTools);
+    if (store == null || busy) return;
+    focus.unfocus();
+    final cards = showSingle ? store.cards(kind: kind) : <TravelCard>[];
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => cards.length == 1
+            ? TravelCardDisplay(card: cards.single)
+            : TravelCardsPage(store: store, initialKind: kind),
+      ),
+    );
+  }
+
+  Future<void> clearReplyPreferences() async {
+    final store = ref.read(travelTools);
+    if (store == null) return;
+    final clear = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('重置快捷回复偏好？'),
+        content: const Text('将清除已学习的回复风格，随身卡和快说保留。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('重置'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && clear == true) {
+      await run('正在重置偏好…', () async {
+        store.clearPreferences();
+        history.clear();
+      });
+    }
+  }
+
+  Future<void> openHotel() async {
+    if (ref.read(travelTools) != null) {
+      await openTravelCards(kind: CardKind.hotel, showSingle: true);
+      return;
+    }
+    final store = ref.read(hotelCards);
+    if (store == null || busy) return;
+    HotelCard? card;
+    await run('正在读取酒店名片…', () async => card = await store.read());
+    if (!mounted || error.isNotEmpty) return;
+    if (card == null) {
+      if (await editHotel(store, null) && mounted) await openHotel();
+      return;
+    }
+    final hotel = card!;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: const Text('酒店名片'),
+            actions: [
+              TextButton(
+                onPressed: () async {
+                  final changed = await editHotel(store, hotel);
+                  if (changed && mounted) {
+                    Navigator.pop(context);
+                    await openHotel();
+                  }
+                },
+                child: const Text('编辑'),
+              ),
+            ],
+          ),
+          body: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    SelectableText(
+                      hotel.name,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 38,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    SelectableText(
+                      hotel.address,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 28),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<bool> editHotel(HotelCardStore store, HotelCard? card) async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute<bool>(
+        builder: (_) => HotelEditor(store: store, card: card),
+      ),
+    );
+    return changed ?? false;
+  }
+
   Widget phrases() {
     final store = ref.read(assistantStore);
     final saved = store?.phrases() ?? <Phrase>[];
+    final categories = [
+      '最近使用',
+      '我的',
+      ...cards.keys.where((key) => key != '求助'),
+    ];
+    final active = phraseFilter.isEmpty ? scene : phraseFilter;
+    final entries = switch (active) {
+      '最近使用' => recent,
+      '我的' => saved,
+      _ => [...cards[active]!, ...clarify],
+    };
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final name in [if (saved.isNotEmpty) '我的', ...cards.keys])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(name),
-                    selected: scene == name,
-                    showCheckmark: false,
-                    selectedColor: sky,
-                    backgroundColor: paper,
-                    side: BorderSide.none,
-                    shape: const StadiumBorder(),
-                    labelStyle: TextStyle(
-                      color: scene == name ? blue : mutedText,
-                    ),
-                    onSelected: (_) {
-                      if (scene == name) return;
-                      setState(() {
-                        scene = name;
-                        history.clear();
-                        clear();
-                      });
-                    },
-                  ),
+        Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final name in categories)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(name),
+                          selected: active == name,
+                          showCheckmark: false,
+                          selectedColor: sky,
+                          backgroundColor: paper,
+                          side: BorderSide.none,
+                          onSelected: (_) =>
+                              setState(() => phraseFilter = name),
+                        ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+            ),
+            TextButton.icon(
+              key: const ValueKey('help-phrases'),
+              onPressed: () => setState(() => phraseFilter = '求助'),
+              icon: const Icon(Icons.sos),
+              label: const Text('求助'),
+            ),
+          ],
         ),
-        const SizedBox(height: 12),
-        for (final p
-            in scene == '我的' ? saved : [...cards[scene]!, ...clarify]) ...[
+        if (ref.watch(hotelCards) != null || ref.watch(travelTools) != null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.hotel_outlined),
+            title: const Text('酒店名片'),
+            subtitle: const Text('本地保存酒店名称和地址'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: openHotel,
+          ),
+        if (entries.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(active == '我的' ? '从助手回答中添加个人快说。' : '使用过的短句会显示在这里。'),
+          ),
+        for (final p in entries) ...[
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(
               p.$1,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+              style: const TextStyle(fontWeight: FontWeight.w600),
             ),
-            subtitle: Text(
-              p.$2,
-              style: const TextStyle(fontSize: 14, color: mutedText),
-            ),
+            subtitle: Text(p.$2, style: const TextStyle(color: mutedText)),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (scene == '我的')
+                if (active == '我的' && store != null)
                   IconButton(
                     tooltip: '移除快说',
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () {
-                      store?.removePhrase(p);
-                      setState(() {
-                        if (saved.length == 1) scene = '餐厅';
-                      });
+                      setState(() => store.removePhrase(p));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: const Text('已移除快说'),
+                          action: SnackBarAction(
+                            label: '撤销',
+                            onPressed: () => setState(() => store.addPhrase(p)),
+                          ),
+                        ),
+                      );
                     },
                   ),
-                const Icon(Icons.volume_up_rounded, color: blue),
+                IconButton(
+                  tooltip: '朗读 ${p.$1}',
+                  onPressed: () => usePhrase(p, read: true),
+                  icon: const Icon(Icons.volume_up_rounded, color: blue),
+                ),
               ],
             ),
-            onTap: () => showText(p.$2),
+            onTap: () => usePhrase(p),
           ),
           const Divider(height: 1, color: edge),
         ],
@@ -757,80 +1102,92 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     );
   }
 
-  Widget pack(String file, String title, String description, IconData icon) =>
-      Container(
-        margin: const EdgeInsets.only(bottom: 14),
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: paper,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: blue, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(description, style: const TextStyle(color: mutedText)),
-            const SizedBox(height: 12),
-            FutureBuilder(
-              future: engine.exists(file),
-              builder: (context, snapshot) {
-                if (snapshot.data == true)
-                  return const Row(
-                    children: [
-                      Icon(Icons.check_circle, size: 17, color: green),
-                      SizedBox(width: 6),
-                      Text('内置模型已就绪', style: TextStyle(color: green)),
-                    ],
-                  );
-                return OutlinedButton(
-                  onPressed: busy
-                      ? null
-                      : () => run('正在准备内置模型…', () => engine.install(file)),
-                  child: const Text('提前准备内置模型'),
-                );
-              },
-            ),
-          ],
-        ),
-      );
+  Future<void> prepareOffline() async {
+    setState(() => preparing = true);
+    try {
+      await run('正在准备文字翻译（1 / 2）…', () async {
+        await engine.install(DeviceEngine.gemma);
+        if (!mounted) return;
+        setState(() => status = '正在准备语音翻译（2 / 2）…');
+        await engine.install(DeviceEngine.asr);
+      });
+    } finally {
+      if (mounted) {
+        setState(() => preparing = false);
+        refreshReadiness();
+      }
+    }
+  }
 
-  Widget resources() => ListView(
-    padding: const EdgeInsets.all(20),
-    children: [
-      const Text(
-        '翻译和语音识别模型已内置，首次使用会自动准备。请预留约 3 GB 可用空间。',
-        style: TextStyle(fontSize: 15, height: 1.6, color: mutedText),
-      ),
-      const SizedBox(height: 24),
-      pack(
-        DeviceEngine.gemma,
-        'Gemma 4 E2B',
-        '翻译与回复 · 2.48 GB',
-        Icons.auto_awesome_outlined,
-      ),
-      pack(
-        DeviceEngine.asr,
-        'Whisper Base',
-        '多语言语音识别 · 148 MB',
-        Icons.graphic_eq,
-      ),
-      const Text('离线朗读需要设备已安装对应系统音色。', style: TextStyle(color: mutedText)),
-    ],
+  Widget resources() => FutureBuilder(
+    future: readiness,
+    builder: (context, snapshot) {
+      final state = snapshot.data;
+      return ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          const Text('出发前准备好翻译和音色，再开飞行模式试说一句。'),
+          const SizedBox(height: 12),
+          for (final (label, available) in [
+            ('文字翻译', state?.text),
+            ('语音翻译', state?.voice),
+            ('离线朗读（中英）', state?.speech),
+          ])
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                available == true ? Icons.check_circle : Icons.info_outline,
+                color: available == true ? green : mutedText,
+              ),
+              title: Text(label),
+              subtitle: Text(
+                available == true
+                    ? (label.startsWith('离线朗读') ? '已检测到本地音色' : '模型文件已准备')
+                    : available == null
+                    ? '正在检查'
+                    : '待准备',
+              ),
+            ),
+          if (state?.speech == false)
+            const Text('请在系统的文字转语音设置中安装中文和英语音色。也可以一直用大字展示。'),
+          const SizedBox(height: 12),
+          if (state?.voice != true)
+            FilledButton(
+              onPressed: busy || preparing ? null : prepareOffline,
+              child: const Text('一键准备翻译'),
+            ),
+          if (state?.voice == true)
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () {
+                      changeTab(0);
+                      setState(() => showTrialHint = true);
+                    },
+              child: const Text('试说一句'),
+            ),
+          if (state?.speech == true)
+            OutlinedButton(
+              onPressed: busy ? null : () => speak('Hello, can you help me?'),
+              child: const Text('试听离线音色'),
+            ),
+          const ExpansionTile(
+            title: Text('模型与存储'),
+            children: [
+              ListTile(
+                title: Text('Gemma 4 E2B · 2.48 GB'),
+                subtitle: Text('翻译和回复'),
+              ),
+              ListTile(
+                title: Text('Whisper Base · 148 MB'),
+                subtitle: Text('语音识别'),
+              ),
+              ListTile(title: Text('首次准备前请预留约 3 GB 可用空间。')),
+            ],
+          ),
+        ],
+      );
+    },
   );
 
   @override
@@ -867,6 +1224,10 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                         (3, '离线 AI 助手', Icons.auto_awesome_outlined),
                         (1, '旅行快说', Icons.bolt),
                         (2, '离线资源', Icons.download_outlined),
+                        if (ref.watch(travelTools) != null) ...[
+                          (4, '随身卡', Icons.badge_outlined),
+                          (5, '重置回复偏好', Icons.tune_outlined),
+                        ],
                       ])
                         ListTile(
                           leading: Icon(icon),
@@ -876,10 +1237,15 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                           selectedTileColor: sky,
                           onTap: () {
                             Navigator.pop(context);
-                            if (index == 3) {
-                              openAssistant();
-                            } else {
-                              changeTab(index);
+                            switch (index) {
+                              case 3:
+                                openAssistant();
+                              case 4:
+                                openTravelCards();
+                              case 5:
+                                clearReplyPreferences();
+                              default:
+                                changeTab(index);
                             }
                           },
                         ),
@@ -909,7 +1275,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                   onPressed: busy ? null : () => changeTab(0),
                 ),
           title: Text(
-            ['EchoPass', '旅行快说', '离线资源'][tab],
+            ['EchoPass', '旅行快说', '出发前检查'][tab],
             style: const TextStyle(
               fontWeight: FontWeight.w600,
               fontSize: 19,
@@ -918,17 +1284,21 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
           ),
           actions: home
               ? [
-                  TextButton.icon(
-                    onPressed: busy ? null : () => changeTab(2),
-                    icon: const Icon(
-                      Icons.check_circle,
-                      color: green,
-                      size: 15,
-                    ),
-                    label: const Text(
-                      '离线可用',
-                      style: TextStyle(fontSize: 12, color: Color(0xff487467)),
-                    ),
+                  FutureBuilder(
+                    future: readiness,
+                    builder: (context, snapshot) {
+                      final state = snapshot.data;
+                      final ready =
+                          state != null && state.voice && state.speech;
+                      return TextButton.icon(
+                        onPressed: busy ? null : () => changeTab(2),
+                        icon: Icon(
+                          ready ? Icons.check_circle : Icons.checklist,
+                          size: 16,
+                        ),
+                        label: Text(ready ? '离线已准备' : '出发前检查'),
+                      );
+                    },
                   ),
                   IconButton(
                     tooltip: '新对话',
@@ -947,7 +1317,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                     ? phrases()
                     : tab == 2
                     ? resources()
-                    : busy
+                    : busy && original.isEmpty
                     ? Center(
                         child: SingleChildScrollView(
                           child: Column(
@@ -964,7 +1334,9 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                               ),
                               if (recording)
                                 Text(
-                                  incoming ? 'English → 中文' : '中文 → English',
+                                  retryEnglish
+                                      ? 'English → 中文'
+                                      : '中文 → English',
                                   style: const TextStyle(color: mutedText),
                                 ),
                               if (original.isNotEmpty)
@@ -978,9 +1350,9 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                       )
                     : original.isEmpty
                     ? welcome()
-                    : result(),
+                    : IgnorePointer(ignoring: busy, child: result()),
               ),
-              if (error.isNotEmpty || (!home && busy))
+              if (error.isNotEmpty || (busy && (!home || original.isNotEmpty)))
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: Text(
@@ -991,6 +1363,34 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
+              if (home && error.isNotEmpty && recordingError)
+                Wrap(
+                  children: [
+                    if (microphoneError && engine is OfflineChecks)
+                      TextButton(
+                        onPressed: openMicrophoneSettings,
+                        child: const Text('打开设置'),
+                      ),
+                    if (!microphoneError)
+                      TextButton(
+                        onPressed: () => begin(retryEnglish, byTap: true),
+                        child: const Text('重录'),
+                      ),
+                    TextButton(
+                      onPressed: editOriginal,
+                      child: const Text('改用打字'),
+                    ),
+                    TextButton(
+                      onPressed: () => changeTab(1),
+                      child: const Text('用快说'),
+                    ),
+                  ],
+                ),
+              if (home && showTrialHint)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  child: Text('打开飞行模式，再用「我说中文」试译一句。'),
+                ),
               if (home) composer(),
             ],
           ),
@@ -998,4 +1398,92 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+class HotelEditor extends StatefulWidget {
+  const HotelEditor({super.key, required this.store, this.card});
+  final HotelCardStore store;
+  final HotelCard? card;
+
+  @override
+  State<HotelEditor> createState() => _HotelEditorState();
+}
+
+class _HotelEditorState extends State<HotelEditor> {
+  final form = GlobalKey<FormState>();
+  late final name = TextEditingController(text: widget.card?.name);
+  late final address = TextEditingController(text: widget.card?.address);
+  bool saving = false;
+  String? error;
+
+  @override
+  void dispose() {
+    name.dispose();
+    address.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (saving || !form.currentState!.validate()) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await widget.store.save((
+        name: name.text.trim(),
+        address: address.text.trim(),
+      ));
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          saving = false;
+          error = '保存失败，请检查可用空间后重试';
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !saving,
+    child: Scaffold(
+      appBar: AppBar(title: const Text('编辑酒店名片')),
+      body: SafeArea(
+        child: Form(
+          key: form,
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              const Text('填写目的地当地语言的名称和地址，方便司机查看。资料仅保存在本机。'),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: name,
+                enabled: !saving,
+                maxLength: 120,
+                decoration: const InputDecoration(labelText: '酒店名称'),
+                validator: (text) =>
+                    text == null || text.trim().isEmpty ? '请填写酒店名称' : null,
+              ),
+              TextFormField(
+                controller: address,
+                enabled: !saving,
+                minLines: 2,
+                maxLines: 4,
+                maxLength: 280,
+                decoration: const InputDecoration(labelText: '酒店地址'),
+                validator: (text) =>
+                    text == null || text.trim().isEmpty ? '请填写酒店地址' : null,
+              ),
+              if (error != null) Text(error!),
+              FilledButton(
+                onPressed: saving ? null : save,
+                child: Text(saving ? '保存中…' : '保存酒店名片'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }

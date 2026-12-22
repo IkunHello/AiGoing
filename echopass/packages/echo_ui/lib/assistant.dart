@@ -242,6 +242,7 @@ class _AssistantState extends State<AssistantPage> with WidgetsBindingObserver {
       if (!mounted || id != generation || stopping) return;
       turn.sources = hits;
       if (searchOnly) {
+        turn.fromLibrary = true;
         turn.answer = hits.isEmpty
             ? '没有找到匹配的本地资料，请换个关键词。'
             : hits.map((e) => e.body).join('\n\n');
@@ -266,6 +267,7 @@ class _AssistantState extends State<AssistantPage> with WidgetsBindingObserver {
       if (mounted && generation == id && !stopping) {
         final why = e is String ? e : '模型或本地资料加载失败，请检查离线资源';
         if (turn.answer.isEmpty && previous == null) {
+          turn.fromLibrary = turn.sources.isNotEmpty;
           turn.answer = [why, ...turn.sources.map((s) => s.body)].join('\n\n');
         } else {
           notify(why);
@@ -464,10 +466,10 @@ class _AssistantState extends State<AssistantPage> with WidgetsBindingObserver {
 
   Widget welcome() {
     const topics = [
-      (Icons.map_outlined, '旅行攻略', '第一次去东京，帮我安排三天行程'),
-      (Icons.restaurant, '当地美食', '旅行时怎样用英语询问当地特色菜？'),
-      (Icons.translate, '语言学习', '教我五句住酒店时常用的英语'),
-      (Icons.temple_buddhist_outlined, '文化礼仪', '去日本旅行有哪些常见礼仪？'),
+      (Icons.map_outlined, '怎么用日语问路？', '怎么用日语问去新宿站的路？'),
+      (Icons.restaurant, '怎么问当地特色菜？', '怎么用英语问当地特色菜？'),
+      (Icons.translate, '怎么用英语寄存行李？', '怎么用英语问能不能寄存行李？'),
+      (Icons.temple_buddhist_outlined, '去日本要注意哪些礼仪？', '去日本旅行有哪些常见礼仪？'),
       (Icons.luggage_outlined, '行李清单', '帮我列一份周末出行的行李清单'),
       (Icons.edit_note, '写作助手', '帮我写一封英文邮件，询问能否提前入住'),
     ];
@@ -562,9 +564,13 @@ class _AssistantState extends State<AssistantPage> with WidgetsBindingObserver {
             Text(
               item.answer == offlineNotice
                   ? '离线提示'
+                  : item.fromLibrary
+                  ? '本地资料'
                   : item.interrupted
                   ? '离线助手'
-                  : '本地 AI',
+                  : item.sources.isEmpty
+                  ? '本地 AI · 通用建议'
+                  : '本地 AI · 参考资料',
               style: const TextStyle(
                 color: mutedText,
                 fontWeight: FontWeight.w600,
@@ -584,13 +590,15 @@ class _AssistantState extends State<AssistantPage> with WidgetsBindingObserver {
             ),
           ),
         if (!busy || !last) ...[
-          if (item.interrupted)
+          if (item.interrupted && !item.fromLibrary)
             const Text('生成未完成', style: TextStyle(color: mutedText)),
           if (item.sources.isNotEmpty)
             TextButton.icon(
               onPressed: () => sources(item),
               icon: const Icon(Icons.menu_book_outlined, size: 16),
-              label: Text('参考本地资料 · ${item.sources.length} 条'),
+              label: Text(
+                '${item.fromLibrary ? '查看资料' : '参考本地资料'} · ${item.sources.length} 条',
+              ),
             ),
           Wrap(
             children: [
@@ -622,7 +630,7 @@ class _AssistantState extends State<AssistantPage> with WidgetsBindingObserver {
                   icon: const Icon(Icons.more_horiz),
                 ),
               ],
-              if (last)
+              if (last && !item.fromLibrary && item.answer != offlineNotice)
                 IconButton(
                   tooltip: '重新生成',
                   onPressed: busy
@@ -634,6 +642,7 @@ class _AssistantState extends State<AssistantPage> with WidgetsBindingObserver {
           ),
           if (last &&
               !busy &&
+              !item.fromLibrary &&
               item.answer.isNotEmpty &&
               item.answer != offlineNotice)
             Wrap(

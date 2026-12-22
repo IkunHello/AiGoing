@@ -11,6 +11,8 @@ import 'package:echo_ui/ui.dart';
 import 'package:echo_ui/assistant_data.dart';
 import 'package:echo_ui/dialogue.dart';
 import 'package:echo_ui/port.dart';
+import 'package:echo_ui/travel_tools.dart';
+import 'travel_tools_test.dart' show MemoryTravelTools;
 import 'widget_test.dart' show good;
 
 class PreviewStore implements AssistantStore {
@@ -159,9 +161,26 @@ void main() {
   testWidgets('375 x 812 mobile states', (t) async {
     final engine = PreviewEngine();
     final store = PreviewStore();
+    const hotel = (
+      id: 1,
+      kind: CardKind.hotel,
+      title: 'さくらホテル',
+      content: '東京都新宿区〇〇町1丁目\n2–3',
+    );
+    final travelStore = MemoryTravelTools();
+    travelStore.entries
+      ..clear()
+      ..add(hotel);
+    final exports = Directory('../../build/interaction-previews');
+    const files = {
+      '英语译文与三条回复': '01-快捷回复.png',
+      '酒店回复 · 调至两晚': '02-档位器.png',
+      '酒店随身卡 · 出示已保存信息': '03-酒店随身卡.png',
+    };
     final directory = Directory('../../build/light-preview');
     final dictionary = await t.runAsync(() async {
       await directory.create(recursive: true);
+      await exports.create(recursive: true);
       final flutter = Platform.environment['FLUTTER_ROOT']!;
       for (final item in {
         'Roboto':
@@ -197,6 +216,7 @@ void main() {
             device.overrideWithValue(engine),
             assistantStore.overrideWithValue(store),
             presets.overrideWithValue(dictionary!),
+            travelTools.overrideWithValue(travelStore),
           ],
           child: MediaQuery(
             data: MediaQueryData.fromView(
@@ -281,6 +301,15 @@ void main() {
           '${directory.path}/${names.length}.png',
         ).writeAsBytes(data!.buffer.asUint8List());
         im.dispose();
+        final filename = files[name];
+        if (filename != null) {
+          final large = await obj.toImage(pixelRatio: 2);
+          final png = await large.toByteData(format: ui.ImageByteFormat.png);
+          await File(
+            '${exports.path}/$filename',
+          ).writeAsBytes(png!.buffer.asUint8List());
+          large.dispose();
+        }
       });
       names.add(name);
     }
@@ -305,7 +334,7 @@ void main() {
     await snap('对话首页');
     await tap(find.byTooltip('菜单'));
     await snap('侧边菜单');
-    await tap(find.text('面对面对话'));
+    await tap(find.widgetWithText(ListTile, '面对面对话'));
     await tap(find.byTooltip('文字翻译方向'));
     await snap('文字翻译方向');
     await tap(find.text('English → 中文'));
@@ -329,10 +358,12 @@ void main() {
     await t.pageBack();
     await t.pumpAndSettle();
     await tap(find.text('我确认一下'));
-    await snap('快捷回复 · 自动朗读');
+    await snap('快捷回复 · 静默大字');
     engine.noVoice = true;
-    await tap(find.text('再播一次'));
+    await tap(find.text('朗读'));
     await snap('朗读失败');
+    await t.pump(const Duration(seconds: 5));
+    await t.pumpAndSettle();
     engine.noVoice = false;
     await t.pageBack();
     await t.pumpAndSettle();
@@ -378,7 +409,7 @@ void main() {
     await snap('双档位 · 下滑查看回复');
     await reset();
     engine.gate = Completer<void>();
-    final preparation = await t.startGesture(t.getCenter(find.text('按住听英语')));
+    final preparation = await t.startGesture(t.getCenter(find.text('对方说英语')));
     await t.pump(const Duration(milliseconds: 650));
     await snap('准备麦克风');
     await preparation.up();
@@ -386,7 +417,7 @@ void main() {
     engine.gate = null;
     await t.pumpAndSettle();
     expect(find.text('松开翻译'), findsNothing);
-    final interrupted = await t.startGesture(t.getCenter(find.text('按住听英语')));
+    final interrupted = await t.startGesture(t.getCenter(find.text('对方说英语')));
     await t.pump(const Duration(milliseconds: 650));
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
@@ -400,7 +431,7 @@ void main() {
     await reset();
     for (final en in [true, false]) {
       final finger = await t.startGesture(
-        t.getCenter(find.text(en ? '按住听英语' : '按住说中文')),
+        t.getCenter(find.text(en ? '对方说英语' : '我说中文')),
       );
       await t.pump(const Duration(milliseconds: 650));
       await snap(en ? '录音 · 听英语' : '录音 · 说中文');
@@ -417,7 +448,7 @@ void main() {
       await reset();
     }
     engine.problem = '需要麦克风权限，也可以打字翻译';
-    await t.longPress(find.text('按住听英语'));
+    await t.longPress(find.text('对方说英语'));
     await snap('麦克风权限拒绝');
     engine.problem = null;
     await reset();
@@ -426,7 +457,9 @@ void main() {
     await reset();
     await tap(find.text('快说'));
     for (final name in cards.keys) {
-      final chip = find.widgetWithText(ChoiceChip, name);
+      final chip = name == '求助'
+          ? find.byKey(const ValueKey('help-phrases'))
+          : find.widgetWithText(ChoiceChip, name);
       await t.ensureVisible(chip);
       await t.pumpAndSettle();
       await tap(chip);
@@ -447,27 +480,31 @@ void main() {
       await t.pumpAndSettle();
     }
     await tap(find.byTooltip('返回'));
-    await tap(find.text('离线可用'));
+    await tap(find.text('出发前检查'));
     await snap('离线包 · 首次使用');
     for (final message in ['无法写入模型，请检查可用存储空间后重试', '内置模型不完整，请重新安装应用']) {
       engine.problem = message;
-      await tap(find.text('提前准备内置模型'));
+      await tap(find.text('一键准备翻译'));
       await snap(message.split('，').first);
     }
     engine.problem = null;
     engine.gate = Completer<void>();
-    await tap(find.text('提前准备内置模型'));
+    await tap(find.text('一键准备翻译'));
     await snap('正在准备模型');
     engine.gate!.complete();
     engine.gate = null;
     await t.pumpAndSettle();
-    await snap('翻译已就绪');
-    await tap(find.text('提前准备内置模型'));
-    await snap('全部已就绪');
-    engine.installed.remove(DeviceEngine.gemma);
-    await tap(find.byTooltip('返回'));
-    await tap(find.text('离线可用'));
-    await snap('语音识别已就绪');
+    await snap('全部模型已就绪');
+    for (final (model, label) in [
+      (DeviceEngine.asr, '文字翻译已就绪'),
+      (DeviceEngine.gemma, '语音模型已准备'),
+    ]) {
+      engine.installed.remove(model);
+      await tap(find.byTooltip('返回'));
+      await tap(find.text('出发前检查'));
+      await snap(label);
+      engine.installed.add(model);
+    }
     await tap(find.byTooltip('返回'));
     await tap(find.text('我想办理入住'));
     await reset();
@@ -596,6 +633,15 @@ void main() {
     await tap(find.text('我的'));
     expect(find.text('Could I leave my bags here?'), findsOneWidget);
     await snap('我的快说');
+    await tap(find.byTooltip('返回'));
+    await query(
+      'What is the address of your hotel?',
+      '{"translation":"您的酒店地址是什么？","suggested_card":"hotel_address"}',
+    );
+    await tap(find.text('点按选择要出示的卡片'));
+    expect(find.text(hotel.title), findsOneWidget);
+    expect(find.text(hotel.content), findsOneWidget);
+    await snap('酒店随身卡 · 出示已保存信息');
     await t.runAsync(
       () =>
           File('${directory.path}/names.json').writeAsString(jsonEncode(names)),

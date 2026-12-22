@@ -1,6 +1,6 @@
 # EchoPass 开发与复现
 
-[项目首页](../README.md) · [跨电脑交接](../HANDOFF.md) · [84 张界面](previews/v1.3/README.md)
+[项目首页](../README.md) · [跨电脑交接](../HANDOFF.md) · [三张最新交互预览](previews/interaction/) · [历史状态图](previews/v1.3/README.md)
 
 ## 1. 新电脑先跑界面
 
@@ -13,7 +13,7 @@ flutter --version
 flutter doctor -v
 flutter pub get
 dart analyze lib test
-flutter test --no-pub -j 1 -r expanded test/widget_test.dart test/turn_test.dart
+flutter test --no-pub -j 1 -r expanded test/widget_test.dart test/turn_test.dart test/travel_tools_test.dart
 dart tool/check.dart
 ```
 
@@ -28,7 +28,9 @@ $env:FLUTTER_ROOT = Split-Path (Split-Path (Get-Command flutter.bat).Source)
 flutter test --no-pub -j 1 -r expanded test/preview.dart
 ```
 
-Windows 默认微软雅黑，macOS 默认苹方。其他环境可设置 `PREVIEW_FONT` 指向支持中英日文的字体文件。输出在 `echopass/build/light-preview/`，按 `names.json` 对应 0.png 到 83.png。仓库和 MasterGo 画板编号从 01 开始，更新时需加一。
+Windows 默认微软雅黑，macOS 默认苹方。其他环境可设置 `PREVIEW_FONT` 指向支持中英日文的字体文件。状态图输出到 `echopass/build/light-preview/`，文件编号见 `names.json`。三张最新交互另以 750 × 1624 输出到 `echopass/build/interaction-previews/`。仓库和 MasterGo 画板编号从 01 开始，更新时需加一。
+
+界面验收优先覆盖三条路径。出发前完成离线准备和试说。在前台听完问题后调节回复，分别测试静默大字和朗读。麦克风不可用时切换到打字或快说。首页和快说可再次打开本地酒店名片。菜单「随身卡」可管理酒店、目的地、返程航班和过敏忌口卡。对话识别到相关意图后，确认要出示的卡片再亮给对方。回复风格偏好只保存本地计数，可从菜单重置。
 
 ## 2. 主工程与数据库
 
@@ -38,7 +40,7 @@ Windows 默认微软雅黑，macOS 默认苹方。其他环境可设置 `PREVIEW
 cd ../..
 flutter pub get
 dart analyze lib test
-flutter test --no-pub --no-test-assets -j 1 -r expanded test/assistant_store_test.dart
+flutter test --no-pub --no-test-assets -j 1 -r expanded test/assistant_store_test.dart test/travel_tools_store_test.dart
 python -B tool/test_data.py
 python -B tool/build_city_pack.py
 ```

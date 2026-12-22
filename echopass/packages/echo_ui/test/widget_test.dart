@@ -5,7 +5,35 @@ import 'package:echo_ui/ui.dart';
 import 'package:echo_ui/dialogue.dart';
 import 'package:echo_ui/port.dart';
 
-class FakeEngine implements DeviceEngine {
+class FakeEngine implements DeviceEngine, OfflineChecks {
+  final models = <String>{};
+  final spoken = <String>[];
+  String? startError;
+  @override
+  Future<void> start() async {
+    if (startError != null) throw startError!;
+  }
+
+  @override
+  Future<String> finish(bool incoming) async => 'Where do you want to sit?';
+  @override
+  Future<void> stopSpeech() async {}
+  @override
+  Future<bool> exists(String name) async => models.contains(name);
+  @override
+  Future<void> install(String name) async {
+    models.add(name);
+  }
+
+  @override
+  Future<bool> hasLocalVoice(bool english) async => true;
+  @override
+  Future<bool> openMicrophoneSettings() async => true;
+  @override
+  Future<void> speak(String text, bool english) async {
+    spoken.add(text);
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
   @override
@@ -52,15 +80,124 @@ void main() {
     await tester.tap(find.byTooltip('翻译'));
     await tester.pumpAndSettle();
     expect(find.text('您想坐哪里？'), findsOneWidget);
-    expect(find.text('建议回复 · 点击朗读'), findsOneWidget);
+    expect(find.text('建议回复'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Any allergies?');
     await tester.pump();
     await tester.tap(find.byTooltip('翻译'));
     await tester.pumpAndSettle();
     expect(find.text('常用澄清句'), findsOneWidget);
-    expect(find.text('建议回复 · 点击朗读'), findsNothing);
+    expect(find.text('建议回复'), findsNothing);
     await tester.tap(find.text('快说'));
     await tester.pumpAndSettle();
     expect(find.text('请不要放辣'), findsOneWidget);
   });
+  testWidgets('readiness, tap recording, and silent phrase display', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(420, 940));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final engine = FakeEngine();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [device.overrideWithValue(engine)],
+        child: const EchoPass(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('出发前检查'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('一键准备翻译'));
+    await tester.pumpAndSettle();
+    expect(engine.models.length, 2);
+    await tester.tap(find.text('试说一句'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('对方说英语'));
+    await tester.pumpAndSettle();
+    expect(find.text('点按翻译'), findsOneWidget);
+    await tester.tap(find.text('点按翻译'));
+    await tester.pumpAndSettle();
+    expect(find.text('您想坐哪里？'), findsOneWidget);
+    engine.startError = '需要麦克风权限';
+    await tester.tap(find.text('我说中文'));
+    await tester.pumpAndSettle();
+    expect(find.text('打开设置'), findsOneWidget);
+    expect(find.text('您想坐哪里？'), findsOneWidget);
+    await tester.tap(find.text('用快说'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('请不要放辣'));
+    await tester.pumpAndSettle();
+    expect(engine.spoken, isEmpty);
+    await tester.tap(find.text('朗读'));
+    await tester.pumpAndSettle();
+    expect(engine.spoken, ['Please make it mild.']);
+  });
+
+  testWidgets('two recording buttons and replies fit with larger text', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(() {
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      return tester.binding.setSurfaceSize(null);
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [device.overrideWithValue(FakeEngine())],
+        child: const EchoPass(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('我说中文').hitTestable(), findsOneWidget);
+    expect(find.text('对方说英语').hitTestable(), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Where do you want to sit?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('翻译'));
+    await tester.pumpAndSettle();
+    expect(find.text('建议回复'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('save and display a private hotel card', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(420, 940));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = MemoryHotelCards();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          device.overrideWithValue(FakeEngine()),
+          hotelCards.overrideWithValue(store),
+        ],
+        child: const EchoPass(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('酒店名片'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存酒店名片'));
+    await tester.pumpAndSettle();
+    expect(find.text('请填写酒店地址'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, '酒店名称'), '駅前ホテル');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '酒店地址'),
+      '東京都新宿区',
+    );
+    await tester.tap(find.text('保存酒店名片'));
+    await tester.pumpAndSettle();
+    expect(find.text('駅前ホテル'), findsOneWidget);
+    expect(find.text('東京都新宿区'), findsOneWidget);
+    expect(store.card?.name, '駅前ホテル');
+  });
+}
+
+class MemoryHotelCards implements HotelCardStore {
+  HotelCard? card;
+
+  @override
+  Future<HotelCard?> read() async => card;
+
+  @override
+  Future<void> save(HotelCard value) async {
+    card = value;
+  }
 }

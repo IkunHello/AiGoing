@@ -11,6 +11,20 @@ import UIKit
     if let controller = window?.rootViewController as? FlutterViewController {
       let channel = FlutterMethodChannel(name: "echopass/resources", binaryMessenger: controller.binaryMessenger)
       channel.setMethodCallHandler { call, result in
+        if call.method == "openAppSettings" {
+          guard let url = URL(string: UIApplication.openSettingsURLString) else {
+            result(false)
+            return
+          }
+          UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
+          return
+        }
+        if call.method == "availableStorage" {
+          let path = NSHomeDirectory()
+          let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path)
+          result(attributes?[.systemFreeSize])
+          return
+        }
         guard call.method == "limit" else { result(FlutterMethodNotImplemented); return }
         let info = ProcessInfo.processInfo
         if info.thermalState == .critical || info.thermalState == .serious {

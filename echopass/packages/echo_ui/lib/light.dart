@@ -329,24 +329,30 @@ class VoiceKey extends StatelessWidget {
     super.key,
     required this.english,
     required this.active,
+    required this.enabled,
+    required this.tapMode,
+    required this.tap,
     required this.begin,
     required this.end,
     required this.cancel,
   });
-  final bool english, active;
+  final bool english, active, enabled, tapMode;
+  final VoidCallback tap;
   final VoidCallback begin, end, cancel;
   @override
   Widget build(BuildContext context) {
     final color = active ? Colors.white : ink;
     final label = active
-        ? '松开翻译'
+        ? (tapMode ? '点按翻译' : '松开翻译')
         : english
-        ? '按住听英语'
-        : '按住说中文';
+        ? '对方说英语'
+        : '我说中文';
     return Expanded(
       child: Semantics(
         button: true,
+        enabled: enabled,
         child: GestureDetector(
+          onTap: enabled ? tap : null,
           onLongPressStart: (_) => begin(),
           onLongPressEnd: (_) => end(),
           onLongPressCancel: cancel,

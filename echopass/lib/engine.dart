@@ -9,7 +9,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
-class NativeEngine implements DeviceEngine, ChatEngine {
+class NativeEngine implements DeviceEngine, ChatEngine, OfflineChecks {
   static const gemma = DeviceEngine.gemma, asr = DeviceEngine.asr;
   Future<void> stopSpeech() async {
     await tts.stop();
@@ -43,6 +43,20 @@ class NativeEngine implements DeviceEngine, ChatEngine {
     final size = sizes[name]!;
     final target = await file(name);
     await target.parent.create(recursive: true);
+    int? available;
+    try {
+      available = await const MethodChannel(
+        'echopass/resources',
+      ).invokeMethod<int>('availableStorage');
+    } on PlatformException {
+      // File writes still report storage failures when the check is unavailable.
+    } on MissingPluginException {
+      // The application can also run on a test host without this channel.
+    }
+    if (available != null && available < size) {
+      final shortage = ((size - available) / (1024 * 1024)).ceil();
+      throw '空间不足，请至少再腾出 $shortage MB 后重试';
+    }
     final temp = File('${target.path}.part');
     try {
       final output = await temp.open(mode: FileMode.write);
@@ -224,20 +238,43 @@ class NativeEngine implements DeviceEngine, ChatEngine {
     }
   }
 
-  Future<void> speak(String text, bool english) async {
-    await tts.stop();
+  @override
+  Future<bool> openMicrophoneSettings() async =>
+      await const MethodChannel(
+        'echopass/resources',
+      ).invokeMethod<bool>('openAppSettings') ??
+      false;
+
+  Future<Map?> localVoice(bool english) async {
     final locale = english ? 'en-US' : 'zh-CN';
     final voices = await tts.getVoices as List;
-    final v = voices
+    return voices
+        .whereType<Map>()
         .where(
           (v) =>
               v['locale'] == locale &&
-              (!Platform.isAndroid || v['network_required'] == '0'),
+              (!Platform.isAndroid ||
+                  v['network_required'] == '0' ||
+                  v['network_required'] == false),
         )
         .firstOrNull;
-    if (v == null) throw '未找到本地音色，请使用大字展示';
-    if (await tts.setVoice({'name': v['name'], 'locale': locale}) != 1)
+  }
+
+  @override
+  Future<bool> hasLocalVoice(bool english) async =>
+      await localVoice(english) != null;
+
+  Future<void> speak(String text, bool english) async {
+    await tts.stop();
+    final voice = await localVoice(english);
+    if (voice == null) throw '未找到本地音色，请使用大字展示';
+    if (await tts.setVoice({
+          'name': voice['name'],
+          'locale': voice['locale'],
+        }) !=
+        1) {
       throw '音色不可用';
+    }
     if (await tts.speak(text) != 1) throw '无法播放，请检查系统语音包';
   }
 }

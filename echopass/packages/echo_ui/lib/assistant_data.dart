@@ -19,10 +19,11 @@ class Exchange {
     this.star = false,
     this.sources = const [],
     this.interrupted = false,
+    this.fromLibrary = false,
   });
   final String question;
   String answer;
-  bool star, interrupted;
+  bool star, interrupted, fromLibrary;
   List<Source> sources;
 
   Map<String, dynamic> serialize() => {
@@ -30,6 +31,7 @@ class Exchange {
     'answer': answer,
     'star': star,
     'interrupted': interrupted,
+    'fromLibrary': fromLibrary,
     'sources': [
       for (final s in sources) [s.title, s.body, s.date],
     ],
@@ -39,6 +41,7 @@ class Exchange {
     answer: data['answer'],
     star: data['star'],
     interrupted: data['interrupted'],
+    fromLibrary: data['fromLibrary'] == true,
     sources: [
       for (final s in data['sources'])
         (title: s[0] as String, body: s[1] as String, date: s[2] as String),

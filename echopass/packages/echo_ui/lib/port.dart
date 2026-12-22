@@ -9,3 +9,15 @@ abstract interface class DeviceEngine {
   Future<void> install(String name);
   Future<bool> exists(String name);
 }
+
+abstract interface class OfflineChecks {
+  Future<bool> hasLocalVoice(bool english);
+  Future<bool> openMicrophoneSettings();
+}
+
+typedef HotelCard = ({String name, String address});
+
+abstract interface class HotelCardStore {
+  Future<HotelCard?> read();
+  Future<void> save(HotelCard card);
+}
