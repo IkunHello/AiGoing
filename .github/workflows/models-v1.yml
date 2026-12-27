@@ -1,0 +1,45 @@
+name: Publish AiGoing offline models v1
+on:
+  push:
+    branches: [distribution/models-v1]
+    paths: [.github/workflows/models-v1.yml]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned weights and check the same SHA-256 values as the app build
+        working-directory: echopass
+        run: python3 -u tool/bundle_models.py
+      - name: Package unmodified Flutter assets
+        working-directory: echopass/assets/models
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/weights"
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_STORED
+          import os
+          dest = Path(os.environ['RUNNER_TEMP']) / 'weights'
+          gemma = sorted(Path('.').glob('gemma-4-E2B-it.litertlm.*.chunk'))
+          whisper = sorted(Path('.').glob('ggml-base.bin.*.chunk'))
+          assert len(gemma) == 148 and len(whisper) == 9
+          for name, parts, license in [('gemma-4-E2B-it-01',gemma[:74],'Gemma'),('gemma-4-E2B-it-02',gemma[74:],'Gemma'),('whisper-base',whisper,'Whisper')]:
+              with ZipFile(dest / (name+'.zip'), 'w', ZIP_STORED) as z:
+                  for f in parts + [Path(license+'-LICENSE.txt')]:
+                      z.write(f, 'echopass/assets/models/'+f.name)
+          PY
+          cd "$RUNNER_TEMP/weights"
+          sha256sum *.zip > SHA256SUMS.txt
+      - name: Publish only the verified model packs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: IkunHello/AiGoing
+        run: |
+          cd "$RUNNER_TEMP/weights"
+          gh release create models-v1 *.zip SHA256SUMS.txt --target 2ae8e2e893ba09e5e4678bbba3b0786ef19b37fa --latest=false --title "AiGoing v1.4 · 离线模型权重 v1" --notes "开发用权重。下载两个 Gemma ZIP 和一个 Whisper ZIP，解压到仓库根目录（同名许可文件内容相同）。进入 echopass 后运行 python3 tool/bundle_models.py 校验 157 个分块。内置模型 APK 用户无需另行下载。来源及固定版本见 [打包脚本](https://github.com/IkunHello/AiGoing/blob/2ae8e2e893ba09e5e4678bbba3b0786ef19b37fa/echopass/tool/bundle_models.py)。"
