@@ -21,3 +21,9 @@ abstract interface class HotelCardStore {
   Future<HotelCard?> read();
   Future<void> save(HotelCard card);
 }
+
+abstract interface class TurnStream {
+  Stream<String> streamTurn(String prompt);
+  Future<void> interrupt();
+  Future<void> release();
+}

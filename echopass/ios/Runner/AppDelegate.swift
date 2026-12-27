@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import os
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
@@ -23,6 +24,10 @@ import UIKit
           let path = NSHomeDirectory()
           let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path)
           result(attributes?[.systemFreeSize])
+          return
+        }
+        if call.method == "memoryMiB" {
+          result([Int(ProcessInfo.processInfo.physicalMemory >> 20), Int(os_proc_available_memory() >> 20)])
           return
         }
         guard call.method == "limit" else { result(FlutterMethodNotImplemented); return }

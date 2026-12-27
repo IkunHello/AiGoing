@@ -22,6 +22,10 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 } else if (call.method == "availableStorage") {
                     result.success(StatFs(filesDir.path).availableBytes)
+                } else if (call.method == "memoryMiB") {
+                    val memory = ActivityManager.MemoryInfo()
+                    getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+                    result.success(listOf(memory.totalMem shr 20, memory.availMem shr 20))
                 } else if (call.method != "limit") {
                     result.notImplemented()
                 } else {

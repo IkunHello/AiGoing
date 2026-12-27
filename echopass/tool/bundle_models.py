@@ -1,5 +1,4 @@
 """Fetch pinned upstream weights and split into bounded Flutter assets."""
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import time
 from pathlib import Path
@@ -44,8 +43,7 @@ def fetch(index):
 
 for (repo, rev, name, digest), size in zip(MODELS, [147951465, 2481831936]):
     sha = hashlib.sha256()
-    with ThreadPoolExecutor(10) as pool:
-        parts = list(pool.map(fetch, range((size + CHUNK - 1) // CHUNK)))
+    parts = [fetch(index) for index in range((size + CHUNK - 1) // CHUNK)]
     for part in parts:
         sha.update(part.read_bytes())
     if sha.hexdigest() != digest:

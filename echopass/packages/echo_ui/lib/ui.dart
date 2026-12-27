@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as dev;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dialogue.dart';
@@ -6,11 +7,13 @@ import 'port.dart';
 import 'assistant.dart';
 import 'assistant_data.dart';
 import 'turn.dart';
+import 'fast_intents.dart';
 import 'light.dart';
 import 'travel_tools.dart';
 
 final hotelCards = Provider<HotelCardStore?>((ref) => null);
 
+final fastIntents = Provider<FastIntents?>((ref) => null);
 final presets = Provider<Json>((ref) => {});
 
 final device = Provider<DeviceEngine>(
@@ -119,6 +122,27 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     }
   }
 
+  int generation = 0;
+  bool suggesting = false;
+  String pendingSource = '';
+
+  TurnStream? get streaming =>
+      engine is TurnStream ? engine as TurnStream : null;
+  void stopSuggestions() {
+    if (!suggesting) return;
+    generation++;
+    suggesting = false;
+    unawaited(streaming?.interrupt());
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    if (suggesting) generation++;
+    suggesting = false;
+    unawaited(streaming?.release());
+    if (mounted) setState(() {});
+  }
+
   bool get busy => status.isNotEmpty;
   @override
   void initState() {
@@ -129,6 +153,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    stopSuggestions();
     WidgetsBinding.instance.removeObserver(this);
     limit?.cancel();
     input.dispose();
@@ -141,6 +166,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       muted = true;
+      didHaveMemoryPressure();
       held = false;
       engine.stopSpeech();
       if (recording) {
@@ -161,7 +187,10 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
 
   Future<void> run(String label, Future<void> Function() job) async {
     if (busy) return;
+    stopSuggestions();
+    final jobId = ++generation;
     setState(() {
+      pendingSource = '';
       status = label;
       error = '';
       recordingError = false;
@@ -170,9 +199,14 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     try {
       await job();
     } catch (e) {
+      if (!mounted || generation != jobId) return;
       error = e is String ? e : '操作失败，请检查模型、设备权限和可用内存';
     } finally {
-      if (mounted) setState(() => status = '');
+      if (mounted && jobId == generation)
+        setState(() {
+          status = '';
+          pendingSource = '';
+        });
     }
   }
 
@@ -189,7 +223,22 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     error = '';
   }
 
-  Future<void> translate(String text) async {
+  Future<void> translate(String text, {Stopwatch? sinceRelease}) async {
+    final elapsed = sinceRelease ?? (Stopwatch()..start());
+    final traceId = generation;
+    void mark(String stage) {
+      dev.Timeline.instantSync(
+        'EchoPass.turn',
+        arguments: {
+          'turn': traceId,
+          'stage': stage,
+          'ms': elapsed.elapsedMilliseconds,
+          'voice': sinceRelease != null,
+        },
+      );
+    }
+
+    mark('source_ready');
     if (text.trim().isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final source = text.trim();
@@ -224,8 +273,47 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
         }
       }
     }
-    setState(() => status = '翻译中…');
+    setState(() {
+      status = '翻译中…';
+      pendingSource = source;
+    });
     final structured = incoming && !restricted && modelSource == source;
+    // Outgoing exact phrases already have reviewed targets in the phrasebook.
+    if (!incoming && modelSource == source && !restricted) {
+      final savedPhrase = cards.values
+          .expand((items) => items)
+          .where((p) => p.$1 == source)
+          .firstOrNull;
+      if (savedPhrase != null && !needsReview(source, savedPhrase.$2)) {
+        clear();
+        original = source;
+        resultIncoming = false;
+        translation = savedPhrase.$2;
+        mark('local_translation');
+        input.clear();
+        manualDirection = false;
+        if (scroll.hasClients) scroll.jumpTo(0);
+        return;
+      }
+    }
+    final hit = structured
+        ? ref.read(fastIntents)?.lookup(source, dictionary)
+        : null;
+    if (hit != null) {
+      clear();
+      original = source;
+      resultIncoming = true;
+      translation = hit.translation;
+      mark('local_translation');
+      suggestedCard = cardIntent(source, hit.card);
+      controls = hit.controls;
+      selectionScene = effectiveScene;
+      replies = preferredReplies(hit.replies, preferred);
+      input.clear();
+      manualDirection = false;
+      if (scroll.hasClients) scroll.jumpTo(0);
+      return;
+    }
     final query = structured
         ? incomingPrompt(
             modelSource,
@@ -235,6 +323,72 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
             preferred: preferred,
           )
         : prompt(modelSource, incoming, scene, [], false);
+    final stream = streaming;
+    if (structured && stream != null) {
+      final id = generation;
+      var shown = false;
+      String? streamFailure;
+      try {
+        await for (final turn in readTurn(
+          stream.streamTurn(query),
+          dictionary,
+        )) {
+          if (!mounted || generation != id || muted) return;
+          if (!shown) {
+            clear();
+            pendingSource = '';
+            original = source;
+            resultIncoming = true;
+            translation = turn.translation;
+            resultNeedsReview = needsReview(source, translation);
+            if (resultNeedsReview) {
+              input.text = source;
+              error = '原文和译文的数字不一致，请核对后重新翻译';
+              setState(() => status = '');
+              await stream.interrupt();
+              return;
+            }
+            input.clear();
+            manualDirection = false;
+            if (scroll.hasClients) scroll.jumpTo(0);
+            selectionScene = effectiveScene;
+            status = '';
+            mark('translation');
+            suggesting = true;
+            shown = true;
+          }
+          setState(() {
+            suggestedCard = cardIntent(source, turn.card);
+            if (controls.isEmpty)
+              controls = adjustmentsFor(hints, dictionary, turn.controls);
+            final previous = replies.length;
+            replies = turn.replies.take(controls.isEmpty ? 3 : 2).toList();
+            if (replies.length > previous) mark('reply_${replies.length}');
+          });
+        }
+      } catch (e) {
+        if (!shown && mounted && id == generation && !muted) {
+          if (initialCard == null && hints.isEmpty) rethrow;
+          streamFailure = e is String ? e : '翻译暂不可用';
+        }
+      } finally {
+        if (mounted && generation == id) {
+          suggesting = false;
+          if (shown && replies.isEmpty) replies = clarify;
+          refreshReadiness();
+        }
+      }
+      if (shown || !mounted || generation != id || muted) return;
+      if (initialCard == null && hints.isEmpty) throw '未能翻译，请重试';
+      clear();
+      original = source;
+      resultIncoming = true;
+      suggestedCard = initialCard;
+      controls = adjustmentsFor(hints, dictionary, []);
+      replies = clarify.take(controls.isEmpty ? 3 : 2).toList();
+      error = streamFailure ?? '未能翻译，请重试';
+      return;
+    }
     String? raw;
     String? inferenceError;
     try {
@@ -272,6 +426,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
       input.text = source;
       return;
     }
+    mark('translation');
     if (!incoming) return;
     if (restricted || redactedResult) {
       replies = clarify;
@@ -317,6 +472,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     limit?.cancel();
     recording = false;
     status = '';
+    final elapsed = Stopwatch()..start();
     run('识别中…', () async {
       final String text;
       try {
@@ -330,7 +486,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
       if (!mounted) return;
       incoming = retryEnglish;
       input.text = text;
-      await translate(text);
+      await translate(text, sinceRelease: elapsed);
     });
   }
 
@@ -394,6 +550,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
   }
 
   void changeTab(int index) {
+    stopSuggestions();
     if (busy) return;
     if (index == 2) refreshReadiness();
     focus.unfocus();
@@ -404,6 +561,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
   }
 
   void reset() {
+    stopSuggestions();
     focus.unfocus();
     setState(() {
       clear();
@@ -628,6 +786,14 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
               show: (answer) => showText(answer),
             ),
           ),
+        if (suggesting && replies.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 18),
+            child: Text(
+              '正在准备建议回复…',
+              style: TextStyle(color: mutedText, fontSize: 13),
+            ),
+          ),
         if (replies.isNotEmpty) ...[
           const SizedBox(height: 22),
           Text(
@@ -780,6 +946,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
   }
 
   Future<void> openAssistant() async {
+    stopSuggestions();
     final store = ref.read(assistantStore);
     if (store == null || engine is! ChatEngine) {
       setState(() => error = '本地助手初始化失败，请检查存储空间后重启');
@@ -834,6 +1001,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
   }
 
   void usePhrase(Phrase phrase, {bool read = false, bool reply = false}) {
+    stopSuggestions();
     if (busy) return;
     if (reply && selectionScene != null) {
       if (countedReplies.add(phrase)) {
@@ -1317,7 +1485,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                     ? phrases()
                     : tab == 2
                     ? resources()
-                    : busy && original.isEmpty
+                    : busy && (original.isEmpty || pendingSource.isNotEmpty)
                     ? Center(
                         child: SingleChildScrollView(
                           child: Column(
@@ -1339,10 +1507,10 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                                       : '中文 → English',
                                   style: const TextStyle(color: mutedText),
                                 ),
-                              if (original.isNotEmpty)
+                              if (pendingSource.isNotEmpty)
                                 Padding(
                                   padding: const EdgeInsets.all(20),
-                                  child: Text(original),
+                                  child: Text(pendingSource),
                                 ),
                             ],
                           ),

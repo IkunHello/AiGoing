@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:echo_ui/ui.dart';
+import 'package:echo_ui/fast_intents.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +15,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final dictionary = jsonDecode(
     await rootBundle.loadString('assets/data/presets.json'),
+  );
+  final fast = FastIntents(
+    jsonDecode(await rootBundle.loadString('assets/data/fast_intents.json')),
   );
   LocalAssistant? assistant;
   try {
@@ -34,6 +38,7 @@ Future<void> main() async {
         travelTools.overrideWithValue(tools),
         assistantStore.overrideWithValue(assistant),
         device.overrideWithValue(NativeEngine()),
+        fastIntents.overrideWithValue(fast),
         presets.overrideWithValue(dictionary['en']),
       ],
       child: const EchoPass(),

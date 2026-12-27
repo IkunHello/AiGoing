@@ -13,7 +13,7 @@ flutter --version
 flutter doctor -v
 flutter pub get
 dart analyze lib test
-flutter test --no-pub -j 1 -r expanded test/widget_test.dart test/turn_test.dart test/travel_tools_test.dart
+flutter test --no-pub -j 1 -r expanded test/widget_test.dart test/turn_test.dart test/travel_tools_test.dart test/performance_test.dart
 dart tool/check.dart
 ```
 
@@ -49,7 +49,7 @@ python -B tool/build_city_pack.py
 
 ## 3. 权重与真机构建
 
-从这里起在 `echopass/` 下执行。安装 Python 与 curl 后运行 `python tool/bundle_models.py`。脚本从 Hugging Face 固定版本下载 Whisper Base 和 Gemma 4 E2B，分块核验整份模型的 SHA-256。预期为 9 + 148 个分块，共 2,629,783,401 字节。
+从这里起在 `echopass/` 下执行。安装 Python 与 curl 后运行 `python tool/bundle_models.py`。脚本从 Hugging Face 固定版本串行下载 Whisper Base 和 Gemma 4 E2B，分块核验整份模型的 SHA-256。预期为 9 + 148 个分块，共 2,629,783,401 字节。
 
 换机也可复制旧电脑 `echopass/assets/models/*.chunk` 至同一目录，再执行脚本校验。下载中断可重跑，临时缓存位于 `build/weights/`。如有摘要错误，仅隔离对应模型的异常分块，保留许可文件。模型在手机安装后首次展开另需约 2.63 GB，请预留至少 3 GB。系统离线朗读还需要对应音色。
 

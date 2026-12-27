@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:echo_ui/assistant_data.dart';
 import 'package:echo_ui/port.dart';
+import 'package:echo_ui/resource_policy.dart';
 import 'dart:io';
 import 'package:flutter_gemma/flutter_gemma.dart';
 import 'package:whisper_ggml_plus/whisper_ggml_plus.dart';
@@ -9,7 +10,8 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
-class NativeEngine implements DeviceEngine, ChatEngine, OfflineChecks {
+class NativeEngine
+    implements DeviceEngine, ChatEngine, TurnStream, OfflineChecks {
   static const gemma = DeviceEngine.gemma, asr = DeviceEngine.asr;
   Future<void> stopSpeech() async {
     await tts.stop();
@@ -86,6 +88,26 @@ class NativeEngine implements DeviceEngine, ChatEngine, OfflineChecks {
   }
 
   Timer? _idle;
+  Completer<void>? _finished;
+  Duration retention = const Duration(seconds: 30);
+
+  Future<void> _checkResources(bool chat) async {
+    const channel = MethodChannel('echopass/resources');
+    final reason = await channel.invokeMethod<String>('limit');
+    if (reason != null) {
+      _unload = true;
+      throw !chat && reason.contains('内存') ? '可用内存不足，请使用快说或随身卡' : reason;
+    }
+    final memory = await channel.invokeListMethod<int>('memoryMiB');
+    if (memory != null && memory.length == 2) {
+      retention = idleRetention(memory.first, memory.last);
+    }
+  }
+
+  @override
+  Stream<String> streamTurn(String prompt) =>
+      _run([prompt], chat: false, staged: true);
+
   InferenceModelSession? _session;
   bool _working = false, _cancelled = false, _unload = false;
   Future<void>? _closing;
@@ -106,6 +128,10 @@ class NativeEngine implements DeviceEngine, ChatEngine, OfflineChecks {
     if (_working) {
       _unload = true;
       await interrupt();
+      return;
+    }
+    if (_closing != null) {
+      await _closing;
       return;
     }
     final loaded = model;
@@ -139,20 +165,21 @@ class NativeEngine implements DeviceEngine, ChatEngine, OfflineChecks {
     return answer;
   }
 
-  Stream<String> _run(List<String> prompts, {required bool chat}) async* {
+  Stream<String> _run(
+    List<String> prompts, {
+    required bool chat,
+    bool staged = false,
+  }) async* {
+    if (_working && _cancelled) await _finished?.future;
     if (_working) throw '上一个请求正在结束，请稍后再试';
     _working = true;
+    final finished = _finished = Completer<void>();
     _idle?.cancel();
     _cancelled = false;
     _unload = false;
     try {
       await _closing;
-      if (chat) {
-        final reason = await const MethodChannel(
-          'echopass/resources',
-        ).invokeMethod<String>('limit');
-        if (reason != null) throw reason;
-      }
+      await _checkResources(chat);
       if (_cancelled) return;
       await _load();
       if (_cancelled) return;
@@ -173,7 +200,12 @@ class NativeEngine implements DeviceEngine, ChatEngine, OfflineChecks {
       if (selected == null) throw '内容过长，请缩短问题后再试';
       await session.addQueryChunk(Message.text(text: selected, isUser: true));
       if (_cancelled) return;
-      if (!chat) {
+      if (staged) {
+        await for (final piece in session.getResponseAsync()) {
+          if (_cancelled) break;
+          yield piece;
+        }
+      } else if (!chat) {
         yield await session.getResponse();
       } else {
         var remaining = 480;
@@ -194,10 +226,11 @@ class NativeEngine implements DeviceEngine, ChatEngine, OfflineChecks {
       } finally {
         _session = null;
         _working = false;
+        finished.complete();
         if (_unload) {
           await release();
         } else {
-          _idle = Timer(const Duration(minutes: 2), release);
+          _idle = Timer(retention, release);
         }
       }
     }
