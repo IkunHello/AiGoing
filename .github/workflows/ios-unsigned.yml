@@ -33,6 +33,7 @@ jobs:
               for i in range(n):
                   Path(f'assets/models/{name}.{i:03}.chunk').touch()
           PY
+          sed -i '' 's/^  use_frameworks!$/  use_frameworks! :linkage => :static/' ios/Podfile
           flutter build ios --no-codesign --release --no-pub
           app=build/ios/iphoneos/Runner.app
           test -f "$app/Runner"
