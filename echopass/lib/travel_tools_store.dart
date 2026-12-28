@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:echo_ui/language_settings.dart';
 
 import 'package:echo_ui/travel_tools.dart';
 import 'package:path_provider/path_provider.dart';
@@ -9,6 +10,7 @@ import 'hotel_card_store.dart';
 class LocalTravelTools implements TravelToolsStore {
   LocalTravelTools(this.db) {
     db.execute('''
+      CREATE TABLE IF NOT EXISTS language_settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS travel_cards (
         id INTEGER PRIMARY KEY,
         kind TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL
@@ -130,4 +132,21 @@ class LocalTravelTools implements TravelToolsStore {
 
   @override
   void clearPreferences() => db.execute('DELETE FROM reply_preferences');
+}
+
+class SqlLanguageSettings implements LanguageSettings {
+  SqlLanguageSettings(this.db);
+  @override
+  String? setting(String key) =>
+      db.select('SELECT value FROM language_settings WHERE name=?', [
+            key,
+          ]).firstOrNull?['value']
+          as String?;
+  @override
+  void storeSetting(String key, String value) => db.execute(
+    'INSERT OR REPLACE INTO language_settings VALUES(?,?)',
+    [key, value],
+  );
+
+  final Database db;
 }

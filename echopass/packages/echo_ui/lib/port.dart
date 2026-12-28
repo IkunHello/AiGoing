@@ -1,3 +1,9 @@
+import 'package:flutter/foundation.dart';
+
+abstract interface class ModelStatus {
+  ValueListenable<String> get modelState;
+}
+
 abstract interface class DeviceEngine {
   static const gemma = 'gemma-4-E2B-it.litertlm', asr = 'ggml-base.bin';
   Future<void> stopSpeech();

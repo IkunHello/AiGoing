@@ -1,4 +1,5 @@
 """Fetch pinned upstream weights and split into bounded Flutter assets."""
+import argparse
 import hashlib
 import time
 from pathlib import Path
@@ -8,13 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS = [
     ("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1",
      "ggml-base.bin", "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
-    ("litert-community/gemma-4-E2B-it-litert-lm", "c6a1202a829ddd234650c1adaebfa7215c935c8b",
-     "gemma-4-E2B-it.litertlm", "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415"),
+    ("litert-community/gemma-4-E2B-it-litert-lm", "6e5c4f1e395deb959c494953478fa5cec4b8008f",
+     "gemma-4-E2B-it.litertlm", "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"),
 ]
 out = ROOT / "assets/models"
 out.mkdir(parents=True, exist_ok=True)
-cache = ROOT / "build/weights"
-cache.mkdir(parents=True, exist_ok=True)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--gemma-file", type=Path, help="Use an already downloaded pinned Gemma file")
+args = parser.parse_args()
 CHUNK = 1 << 24
 
 
@@ -22,9 +24,6 @@ def fetch(index):
     start = index * CHUNK
     end = min(start + CHUNK, size) - 1
     part = cache / f"{name}.{index:03}.chunk"
-    bundled = out / part.name
-    if bundled.exists() and bundled.stat().st_size == end - start + 1:
-        return bundled
     if part.exists() and part.stat().st_size == end - start + 1:
         return part
     for attempt in range(24):
@@ -41,14 +40,33 @@ def fetch(index):
     raise IOError(part)
 
 
-for (repo, rev, name, digest), size in zip(MODELS, [147951465, 2481831936]):
+def verified(parts, size, digest):
     sha = hashlib.sha256()
-    parts = [fetch(index) for index in range((size + CHUNK - 1) // CHUNK)]
-    for part in parts:
+    for index, part in enumerate(parts):
+        if not part.is_file() or part.stat().st_size != min(CHUNK, size - index * CHUNK):
+            return False
         sha.update(part.read_bytes())
-    if sha.hexdigest() != digest:
-        raise ValueError(f"Invalid SHA256 for {name}, clear {cache} and {out} and retry")
-    for part in parts:
-        if part.parent != out:
-            part.replace(out / part.name)
-    print(name, len(parts), "chunks verified", flush=True)
+    return sha.hexdigest() == digest
+
+
+for (repo, rev, name, digest), size in zip(MODELS, [147951465, 2588147712]):
+    count = (size + CHUNK - 1) // CHUNK
+    bundled = [out / f"{name}.{index:03}.chunk" for index in range(count)]
+    # A same-sized chunk may belong to a different revision. Never mix releases.
+    if not verified(bundled, size, digest):
+        cache = ROOT / "build/weights" / digest
+        cache.mkdir(parents=True, exist_ok=True)
+        parts = [cache / part.name for part in bundled]
+        if args.gemma_file and name.endswith(".litertlm"):
+            if args.gemma_file.stat().st_size != size:
+                raise ValueError("Unexpected Gemma file length")
+            with args.gemma_file.open("rb") as source:
+                for part in parts:
+                    part.write_bytes(source.read(CHUNK))
+        else:
+            parts = [fetch(index) for index in range(count)]
+        if not verified(parts, size, digest):
+            raise ValueError(f"Invalid SHA256 for {name}. Check the source and isolate {cache} before retrying")
+        for part, target in zip(parts, bundled):
+            part.replace(target)
+    print(name, count, "chunks verified", flush=True)

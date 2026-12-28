@@ -50,7 +50,7 @@ val verifyBundledModels by tasks.registering {
     doLast {
         val chunk = 16L * 1024 * 1024
         mapOf(
-            "gemma-4-E2B-it.litertlm" to 2481831936L,
+            "gemma-4-E2B-it.litertlm" to 2588147712L,
             "ggml-base.bin" to 147951465L
         ).forEach { (name, size) ->
             for (index in 0L..((size - 1) / chunk)) {

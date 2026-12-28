@@ -115,6 +115,10 @@ void main() {
 
       Future<void> send(String question, String answer) async {
         engine.answer = answer;
+        if (find.byTooltip('下一句').evaluate().isNotEmpty) {
+          await tester.tap(find.byTooltip('下一句'));
+          await tester.pump();
+        }
         await tester.enterText(find.byType(TextField), question);
         await tester.pump();
         await tester.tap(find.byTooltip('翻译'));

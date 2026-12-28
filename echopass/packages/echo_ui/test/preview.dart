@@ -315,12 +315,28 @@ void main() {
     }
 
     Future<void> tap(Finder f) async {
+      if (f.hitTestable().evaluate().isEmpty) {
+        await t.ensureVisible(f.first);
+        await t.pumpAndSettle();
+      }
       await t.tap(f.first);
       await t.pumpAndSettle();
     }
 
-    Future<void> reset() async => tap(find.byTooltip('新对话'));
+    Future<void> reset() async {
+      await tap(find.byTooltip('菜单'));
+      await tap(find.text('离线AI实时翻译'));
+    }
+
     Future<void> enter(String text) async {
+      if (find.byTooltip('下一句').evaluate().isNotEmpty) {
+        await t.tap(find.byTooltip('下一句'));
+        await t.pump();
+      }
+      final wantEnglish = !RegExp(r'[一-龥]').hasMatch(text);
+      if (wantEnglish != find.byTooltip('对方说英语').evaluate().isNotEmpty &&
+          find.byIcon(Icons.mic_rounded).evaluate().isNotEmpty)
+        await tap(find.byTooltip('交换语言'));
       await t.enterText(find.byType(TextField), text);
       await t.pump();
     }
@@ -334,10 +350,11 @@ void main() {
     await snap('对话首页');
     await tap(find.byTooltip('菜单'));
     await snap('侧边菜单');
-    await tap(find.widgetWithText(ListTile, '面对面对话'));
-    await tap(find.byTooltip('文字翻译方向'));
+    Navigator.pop(t.element(find.text('离线AI实时翻译')));
+    await t.pumpAndSettle();
+    await tap(find.byTooltip('源语言'));
     await snap('文字翻译方向');
-    await tap(find.text('English → 中文'));
+    await tap(find.text('英语'));
     const question = 'How many nights will you stay?';
     await enter(question);
     await snap('输入英语');
@@ -356,6 +373,8 @@ void main() {
     await tap(find.text('大字展示'));
     await snap('仅大字展示');
     await t.pageBack();
+    await t.pumpAndSettle();
+    await t.drag(find.byType(ListView).first, const Offset(0, -220));
     await t.pumpAndSettle();
     await tap(find.text('我确认一下'));
     await snap('快捷回复 · 静默大字');
@@ -409,7 +428,9 @@ void main() {
     await snap('双档位 · 下滑查看回复');
     await reset();
     engine.gate = Completer<void>();
-    final preparation = await t.startGesture(t.getCenter(find.text('对方说英语')));
+    final preparation = await t.startGesture(
+      t.getCenter(find.byIcon(Icons.mic_rounded)),
+    );
     await t.pump(const Duration(milliseconds: 650));
     await snap('准备麦克风');
     await preparation.up();
@@ -417,7 +438,9 @@ void main() {
     engine.gate = null;
     await t.pumpAndSettle();
     expect(find.text('松开翻译'), findsNothing);
-    final interrupted = await t.startGesture(t.getCenter(find.text('对方说英语')));
+    final interrupted = await t.startGesture(
+      t.getCenter(find.byIcon(Icons.mic_rounded)),
+    );
     await t.pump(const Duration(milliseconds: 650));
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
@@ -430,8 +453,10 @@ void main() {
     await snap('切回前台 · 录音已取消');
     await reset();
     for (final en in [true, false]) {
+      if (en != find.byTooltip('对方说英语').evaluate().isNotEmpty)
+        await tap(find.byTooltip('交换语言'));
       final finger = await t.startGesture(
-        t.getCenter(find.text(en ? '对方说英语' : '我说中文')),
+        t.getCenter(find.byIcon(Icons.mic_rounded)),
       );
       await t.pump(const Duration(milliseconds: 650));
       await snap(en ? '录音 · 听英语' : '录音 · 说中文');
@@ -448,7 +473,7 @@ void main() {
       await reset();
     }
     engine.problem = '需要麦克风权限，也可以打字翻译';
-    await t.longPress(find.text('对方说英语'));
+    await t.longPress(find.byIcon(Icons.mic_rounded));
     await snap('麦克风权限拒绝');
     engine.problem = null;
     await reset();
@@ -480,7 +505,7 @@ void main() {
       await t.pumpAndSettle();
     }
     await tap(find.byTooltip('返回'));
-    await tap(find.text('出发前检查'));
+    await tap(find.byTooltip('模型列表'));
     await snap('离线包 · 首次使用');
     for (final message in ['无法写入模型，请检查可用存储空间后重试', '内置模型不完整，请重新安装应用']) {
       engine.problem = message;
@@ -501,12 +526,12 @@ void main() {
     ]) {
       engine.installed.remove(model);
       await tap(find.byTooltip('返回'));
-      await tap(find.text('出发前检查'));
+      await tap(find.byTooltip('模型列表'));
       await snap(label);
       engine.installed.add(model);
     }
     await tap(find.byTooltip('返回'));
-    await tap(find.text('我想办理入住'));
+    await query('我想办理入住', 'I would like to check in.');
     await reset();
     for (final example in [
       ('people', 'Table for how many?', '请问几位？'),
@@ -642,6 +667,15 @@ void main() {
     expect(find.text(hotel.title), findsOneWidget);
     expect(find.text(hotel.content), findsOneWidget);
     await snap('酒店随身卡 · 出示已保存信息');
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await reset();
+    await tap(find.byTooltip('目标语言'));
+    await snap('目标语言');
+    await tap(find.byTooltip('搜索语言'));
+    await t.enterText(find.byType(TextField), '日语');
+    await snap('搜索日语');
+
     await t.runAsync(
       () =>
           File('${directory.path}/names.json').writeAsString(jsonEncode(names)),

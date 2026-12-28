@@ -1,4 +1,6 @@
+import 'package:echo_ui/languages.dart';
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:echo_ui/assistant_data.dart';
 import 'package:echo_ui/port.dart';
 import 'package:echo_ui/resource_policy.dart';
@@ -11,7 +13,15 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 class NativeEngine
-    implements DeviceEngine, ChatEngine, TurnStream, OfflineChecks {
+    implements
+        LanguageEngine,
+        DeviceEngine,
+        ChatEngine,
+        TurnStream,
+        OfflineChecks,
+        ModelStatus {
+  @override
+  final ValueNotifier<String> modelState = ValueNotifier<String>('AI 待命');
   static const gemma = DeviceEngine.gemma, asr = DeviceEngine.asr;
   Future<void> stopSpeech() async {
     await tts.stop();
@@ -22,7 +32,7 @@ class NativeEngine
   late final tts = FlutterTts();
   InferenceModel? model;
   Future<void>? init;
-  static const sizes = {gemma: 2481831936, asr: 147951465};
+  static const sizes = {gemma: 2588147712, asr: 147951465};
   final _pending = <String, Future<void>>{};
 
   Future<File> file(String name) async =>
@@ -35,9 +45,14 @@ class NativeEngine
 
   Future<void> install(String name) => _pending.putIfAbsent(
     name,
-    () => _prepare(name).whenComplete(() {
-      _pending.remove(name);
-    }),
+    () => _prepare(name)
+        .catchError((Object e, StackTrace trace) {
+          if (name == gemma) modelState.value = '准备失败';
+          Error.throwWithStackTrace(e, trace);
+        })
+        .whenComplete(() {
+          _pending.remove(name);
+        }),
   );
 
   Future<void> _prepare(String name) async {
@@ -72,6 +87,8 @@ class NativeEngine
           if (data.lengthInBytes != (size - offset).clamp(0, chunk)) {
             throw '内置模型不完整，请重新安装应用';
           }
+          if (name == gemma)
+            modelState.value = '模型准备中 ${offset * 100 ~/ size}%';
           await output.writeFrom(
             data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
           );
@@ -80,6 +97,7 @@ class NativeEngine
         await output.close();
       }
       await temp.rename(target.path);
+      if (name == gemma) modelState.value = 'AI 待命';
     } on FileSystemException {
       throw '无法写入模型，请检查可用存储空间后重试';
     } finally {
@@ -136,6 +154,7 @@ class NativeEngine
     }
     final loaded = model;
     model = null;
+    modelState.value = 'AI 待命';
     if (loaded != null)
       _closing = loaded.close().whenComplete(() {
         _closing = null;
@@ -144,14 +163,38 @@ class NativeEngine
   }
 
   Future<void> _load() async {
+    try {
+      if (model == null) modelState.value = '模型加载中…';
+      await loadEngine();
+      modelState.value = 'AI 已就绪';
+    } catch (_) {
+      modelState.value = '加载失败';
+      rethrow;
+    }
+  }
+
+  Future<void> loadEngine() async {
     await install(gemma);
     if (model == null) {
+      modelState.value = '模型加载中…';
       await (init ??= FlutterGemma.initialize());
       await FlutterGemma.installModel(
         modelType: ModelType.gemma4,
         fileType: ModelFileType.litertlm,
       ).fromFile((await file(gemma)).path).install();
-      model = await FlutterGemma.getActiveModel(maxTokens: 2048);
+      try {
+        model = await FlutterGemma.getActiveModel(
+          maxTokens: 2048,
+          // Android OpenCL setup took over a minute on the Civi 4 Pro.
+          preferredBackend: Platform.isAndroid ? PreferredBackend.cpu : null,
+        );
+      } on BackendInitException catch (error) {
+        // Keep paths, prompts and native exception text out of the UI.
+        final backends = error.attempts
+            .map((attempt) => attempt.backend.name.toUpperCase())
+            .join('、');
+        throw '离线模型启动失败（$backends）。请更新应用，或先使用快说。';
+      }
     }
   }
 
@@ -249,7 +292,10 @@ class NativeEngine
     );
   }
 
-  Future<String> finish(bool incoming) async {
+  Future<String> finish(bool incoming) =>
+      finishLanguage(incoming ? 'en' : 'zh');
+  @override
+  Future<String> finishLanguage(String code) async {
     final path = await recorder.stop();
     if (path == null) throw '录音已中断';
     const whisper = Whisper(model: WhisperModel.base);
@@ -259,7 +305,7 @@ class NativeEngine
         modelPath: (await file(asr)).path,
         transcribeRequest: TranscribeRequest(
           audio: path,
-          language: incoming ? 'en' : 'zh',
+          language: code,
           vadMode: WhisperVadMode.enabled,
         ),
       );
@@ -278,8 +324,9 @@ class NativeEngine
       ).invokeMethod<bool>('openAppSettings') ??
       false;
 
-  Future<Map?> localVoice(bool english) async {
-    final locale = english ? 'en-US' : 'zh-CN';
+  Future<Map?> localVoice(bool english) =>
+      voiceFor(english ? 'en-US' : 'zh-CN');
+  Future<Map?> voiceFor(String locale) async {
     final voices = await tts.getVoices as List;
     return voices
         .whereType<Map>()
@@ -297,9 +344,12 @@ class NativeEngine
   Future<bool> hasLocalVoice(bool english) async =>
       await localVoice(english) != null;
 
-  Future<void> speak(String text, bool english) async {
+  Future<void> speak(String text, bool english) =>
+      speakLanguage(text, english ? 'en-US' : 'zh-CN');
+  @override
+  Future<void> speakLanguage(String text, String locale) async {
     await tts.stop();
-    final voice = await localVoice(english);
+    final voice = await voiceFor(locale);
     if (voice == null) throw '未找到本地音色，请使用大字展示';
     if (await tts.setVoice({
           'name': voice['name'],

@@ -1,6 +1,6 @@
 # EchoPass 开发与复现
 
-[项目首页](../README.md) · [跨电脑交接](../HANDOFF.md) · [三张最新交互预览](previews/interaction/) · [历史状态图](previews/v1.3/README.md)
+[项目首页](../README.md) · [跨电脑交接](../HANDOFF.md) · [快捷回复与随身卡预览](previews/interaction/) · [历史状态图](previews/v1.3/README.md)
 
 ## 1. 新电脑先跑界面
 
@@ -49,9 +49,9 @@ python -B tool/build_city_pack.py
 
 ## 3. 权重与真机构建
 
-从这里起在 `echopass/` 下执行。安装 Python 与 curl 后运行 `python tool/bundle_models.py`。脚本从 Hugging Face 固定版本串行下载 Whisper Base 和 Gemma 4 E2B，分块核验整份模型的 SHA-256。预期为 9 + 148 个分块，共 2,629,783,401 字节。
+从这里起在 `echopass/` 下执行。安装 Python 与 curl 后运行 `python tool/bundle_models.py`。脚本从 Hugging Face 固定版本串行下载 Whisper Base 和 Gemma 4 E2B，分块核验整份模型的 SHA-256。预期为 9 + 155 个分块，共 2,736,099,177 字节。
 
-换机也可复制旧电脑 `echopass/assets/models/*.chunk` 至同一目录，再执行脚本校验。下载中断可重跑，临时缓存位于 `build/weights/`。如有摘要错误，仅隔离对应模型的异常分块，保留许可文件。模型在手机安装后首次展开另需约 2.63 GB，请预留至少 3 GB。系统离线朗读还需要对应音色。
+已验证的 Gemma 版本为 6e5c4f1e。可用 `python tool/bundle_models.py --gemma-file <完整权重路径>` 导入该版本，校验通过后才替换旧分块。旧 APK 里的 c6a1202a 与当前 Android 运行库不兼容。换机也可复制旧电脑 `echopass/assets/models/*.chunk` 至同一目录，再执行脚本校验。下载中断可重跑，临时缓存位于 `build/weights/`。如有摘要错误，仅隔离对应模型的异常分块，保留许可文件。模型在手机安装后首次展开另需约 2.74 GB，请预留至少 3 GB。系统离线朗读还需要对应音色。
 
 - Android 使用 JDK 17、compileSdk 36、minSdk 24、Gradle 8.14 和 AGP 8.11.1。原生依赖涉及 NDK 28.2.13676358 与 CMake 3.22.1。首次由 Flutter 生成本机配置。若缺少 Gradle 启动文件，可用已安装的 Gradle 8.14 在 android 目录执行 `gradle wrapper --gradle-version 8.14 --distribution-type bin`，保留已有分发摘要。可选镜像脚本为 `tool/android-mirrors.gradle`。
 - iOS 目标 16.0+，需要 macOS、完整 Xcode、CocoaPods 和设备签名。
@@ -61,13 +61,13 @@ python -B tool/build_city_pack.py
 
 `Preview.cmd` 启动独立 Python/Tk 原型，最新移动端视觉以第 1 节为准。原机 Python 3.10、LiteRT LM 0.20.1、CPU 两线程。先准备第 3 节的权重，然后执行 `python -m pip install --target ../.dev/lm litert-lm==0.20.1`。
 
-在 `echopass/` 下用 Python 运行以下代码，额外占用约 2.48 GB。
+在 `echopass/` 下用 Python 运行以下代码，额外占用约 2.59 GB。
 
 ```python
 from pathlib import Path
 import shutil
 parts = sorted(Path('assets/models').glob('gemma-4-E2B-it.litertlm.*.chunk'))
-assert len(parts) == 148
+assert len(parts) == 155
 with Path('../.dev/gemma.litertlm').open('wb') as out:
     for part in parts:
         with part.open('rb') as src:

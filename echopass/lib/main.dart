@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:echo_ui/language_settings.dart';
 import 'package:echo_ui/ui.dart';
 import 'package:echo_ui/fast_intents.dart';
 import 'package:flutter/material.dart';
@@ -36,6 +37,8 @@ Future<void> main() async {
       overrides: [
         hotelCards.overrideWithValue(LocalHotelCards()),
         travelTools.overrideWithValue(tools),
+        if (tools != null)
+          languageSettings.overrideWithValue(SqlLanguageSettings(tools.db)),
         assistantStore.overrideWithValue(assistant),
         device.overrideWithValue(NativeEngine()),
         fastIntents.overrideWithValue(fast),

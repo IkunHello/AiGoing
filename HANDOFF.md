@@ -2,6 +2,50 @@
 
 仓库 [IkunHello/AiGoing](https://github.com/IkunHello/AiGoing) · 分支 `main` · 实际应用目录 `echopass/`。首版内置模型。先读 [v1.4 计划与开发记录](V1.4.md)。用 `git log -1 --oneline` 确认拉到的提交。
 
+## AIGoing 当前版本
+
+首页未听清或转写为空时保留原面板和上次译文，移除红字及重录、改用打字、用快说整行，保留权限提示。24 项测试、87 个状态渲染和静态分析通过。复用原生组件的调试包 echopass/build/AIGoing-quiet.apk 已通过签名、对齐及双模型校验，已通过 USB 安装到小米 Civi 4 Pro 并冷启动成功。
+
+### 接手时先看这里
+
+- 当前 375 × 812 模拟预览涵盖[首页](echopass/previews/quiet/0.png)、[侧栏](echopass/previews/quiet/1.png)、[录音](echopass/previews/quiet/22.png)、[翻译中](echopass/previews/quiet/4.png)、[译文](echopass/previews/quiet/5.png)和[未听清后](echopass/previews/quiet/24.png)。首页与侧栏不再提供历史入口。单麦克风支持点按和长按，点语言可切换方向或选择语种。模型状态在标题下方。
+- 调试包标识为 `app.echopass.repair`，源码 Gradle 默认标识为 `app.echopass.mobile`。从新电脑常规构建会得到另一应用，不能假定能覆盖该调试包或继承数据。调试签名、原生底包、模型与 APK 不随仓库同步。
+- 下一步优先在 USB 真机断网测试冷启动预热、输入「你好」、点按和长按录音、静音后保留译文、切换语言与权限拒绝。记录冷暖启动延迟、峰值 PSS 和闲置释放。尚需用完整 Android 工具链从源码重建验证，iOS 未验证。下文各旧包结果仅代表当时版本。
+
+## 历史版本记录
+
+### 上一版
+
+[翻译中](echopass/previews/inline/4.png)与[译文](echopass/previews/inline/5.png)共用白色面板。首页只有录音期间显示光球，识别与翻译在面板内完成。UI 静态分析、24 项测试（含面板复用、原文坐标）、87 个状态渲染、签名、对齐和模型摘要均通过。echopass/build/AIGoing-inline.apk 已装机，SHA-256 为 7cbd7253921f571bcb68e01fb788662efb5ab38314ea78609d945242aa64a201。
+
+## 麦克风改版
+
+[首页](echopass/previews/mic/0.png)中央按钮使用 MicLens，保留点按与长按手势。[动效](echopass/previews/mic/motion.png)包含入场扫光、按压回弹和录音光圈，支持减少动态效果，未读取实时音量。echopass/build/AIGoing-mic.apk 沿用原生组件及调试签名，SHA-256 为 fd6c2894b849264ddec1b6eae1773422fa411b62c484ebc28fe06b34db56d356。静态分析、24 项交互、87 个界面状态、签名、对齐与模型摘要验证通过，未装机。
+
+## 上一版
+
+[首页](echopass/previews/no-history/0.png)已移除翻译历史拉手和手势。[侧栏](echopass/previews/no-history/1.png)仅文字，首项为「离线AI实时翻译」。已停止保存及读取翻译历史，旧表保留不动。多语言偏好和独立 AI 助手聊天不受影响。以下旧版本中的翻译历史说明已过时。
+
+echopass/build/AIGoing-no-history.apk 采用原生组件复用及原调试签名，SHA-256 为 63780e49b63f68a206da3032377072a28f33414e11b6f15daa6368f92dad9261。已验证静态分析、24 项交互、2 项数据库测试、87 个模拟状态、APK 签名、对齐和模型摘要。尚未安装此版。
+
+## AIGoing 上一版多语言版
+
+[左侧抽屉](echopass/previews/languages/1.png)、[源语言](echopass/previews/languages/2.png)、[目标语言](echopass/previews/languages/87.png)、[搜索](echopass/previews/languages/88.png)。20 种可选语言。手动选择、置顶和最近使用写入 language_settings。旧 translations 表迁移至 translation_pairs，按原文及语言对去重。切换目标语言用原文重译。中英以外使用 Gemma 文本提示、Whisper 语言码与系统本地音色，不生成中英专用建议。切换到对侧已选语言会交换方向。
+
+echopass/build/AIGoing-multilingual.apk 使用原调试包的原生组件和签名，摘要 37a0239b66be5a72f18c2df241df4d04607afc0e608ad597fbf56532edb132bb。通过静态分析、25 项 UI 测试、3 项数据库测试、89 个状态渲染与签名及权重验证。本版未装机，需真机验证语种质量、语音和升级。
+
+## AIGoing 上一版调试包
+
+[首页](echopass/previews/aigoing/0.png) 标题 AiGoing，左上[菜单](echopass/previews/aigoing/1.png)，右上[模型](echopass/previews/aigoing/45.png)。按需加载，状态由 NativeEngine 通知，无自动预热。[录音](echopass/previews/aigoing/22.png)光球为循环动画，不读取音量。输入面板下拉或点底部横条进入[翻译历史](echopass/previews/aigoing/85.png)，上滑横条返回。记录保存在 travel_tools.sqlite 的 translations 表，跳过已遮盖和数字核对失败的结果，按原文和方向去重。[清除历史](echopass/previews/aigoing/86.png)保留收藏，与助手聊天分开。
+
+echopass/build/AIGoing.apk 使用上版原生组件和调试证书，包名 app.echopass.repair，SHA-256 为 68d91fb4b08f06ba8f143834899428b6870def1838480004cd32a41ebace3463。两包静态分析、24 项交互测试、2 项数据库测试、87 个模拟状态及 APK 签名、对齐、资源摘要通过。此版本未安装，仍需真机检查升级、手势与录音动效。
+
+## 上一版单麦克风改版
+
+该版界面以 [首页](echopass/previews/single-mic/0.png)、[输入](echopass/previews/single-mic/3.png)、[酒店回复](echopass/previews/single-mic/5.png)、[译文](echopass/previews/single-mic/16.png)、[录音](echopass/previews/single-mic/22.png) 为准，替代旧双录音键。用户要求参考谷歌翻译录屏，保留雾蓝视觉。上方整块编辑，点击粘贴才读剪贴板，命中本地短句显示预览，其他输入确认后调用模型。底部切换方向，单麦克风支持点按和长按，两侧快说与随身卡。录屏的相机、手写、实时同传未新增。
+
+UI 静态分析、23 项测试及 85 张模拟状态渲染通过。Windows 复用上版原生组件生成 echopass/build/EchoPass-v1.4-single-mic-arm64.apk，包名和签名与 Echo 修复版一致，SHA-256 为 9a57038fc0ca6b373face84a913b37e2654b2767ff0a172f2fb764b15d36bd34。未安装，待验证软键盘、录音按住与松开、方向切换及横向小屏布局。下文真机推理记录来自上版。
+
 ## 新电脑的第一条 AI 指令
 
 > 阅读 AGENTS.md、HANDOFF.md 和 echopass/README.md。先核对当前 Git 状态和工具链，运行 echo_ui 单线程测试，确认 375 × 812 首页和助手页。不要主动启动 Android 模拟器。根据当前目标继续开发，保留已有改动。区分测试替身、桌面模型实测和手机真机结果。
@@ -16,7 +60,11 @@
 
 模型打包前在开发机串行准备。没有添加用户端下载。普通英语来话先检查敏感场景与资料遮盖，再用整句匹配 50 类 300 种问法，命中可直接出译文、档位或随身卡入口。未命中采用单次 JSON Lines 推理，译文核对后逐条追加建议。新录音可中断建议。资源检查扩展至翻译，低内存和后台请求释放。DevTools 事件及未实现项见 [迭代记录](V1.4.md)。
 
-本机已补齐 157 个分块，完整 ARM64 Debug APK 已生成并验证，见 [构建记录](V1.4.md#arm64-内置模型构建记录)。桌面文件 AiGoing-v1.4-arm64-debug.apk，约 2.97 GB。22 项 Flutter 测试含 85 个预览状态及模拟流测试。用户反馈手机打开后出现「操作失败，请检查模型、设备权限和可用内存」。此提示为多个操作共用的异常提示，触发步骤、设备型号和具体异常尚未确认。本轮未获取真机日志，问题未修复。优先复现并区分模型准备、推理和录音阶段，再验收飞行模式、真实模型输出和设备延迟。
+**真机排查进展**　旧 ARM64 Debug APK（约 2.97 GB，157 块）在小米 Civi 4 Pro 首页输入「你好」时触发 BackendInitException。权重摘要正常。GPU 张量缓冲区初始化失败，CPU 拒绝权重偏移。详见 [真机记录](V1.4.md#usb-debug)。
+
+当前源码固定 Gemma 4 E2B 的 6e5c4f1e 权重，Android 选择 CPU，其他平台保留原后端策略。Windows 已校验 9 + 155 个分块。原 APK 热重载同一推理路径并使用独立测试文件后，真机「你好」返回 Hello。热重载仅对当前进程有效。正式覆盖升级仍需按[开发说明](echopass/README.md)使用原签名构建。
+
+Windows 已生成并行调试包 `echopass/build/EchoPass-v1.4-fixed-arm64.apk`（不入 Git），3,073,581,409 字节，SHA-256 为 `2df8f9f05675bae969fe8408ebbebff6cf11cb31b91f68cca15619cbdcf49848`。复用哈希核对过的原 APK 原生组件，重新编译 Flutter kernel，更新资源、清单和模型分块，以 Windows 调试证书签名。仅此包使用 app.echopass.repair（Echo 修复版），与旧包数据隔离，工程默认包名未改。通过 V2/V3、16 KB 对齐、CRC 和双模型摘要验证。首次 USB 安装受限，解锁后重试成功。小米 Civi 4 Pro 已完成并排安装、首次展开、进程重启和真实 CPU 推理，手机模型 SHA-256 一致。首次引擎创建 6076 ms、生成 930 ms，进程重启后引擎创建 405 ms，连续两次生成 935 / 1245 ms。飞行模式与语音尚未验证。
 
 ## v1.3 基础体验
 
@@ -60,7 +108,7 @@
 | 本机 SQLite 存储测试和 Python 三组数据测试 | 验证旧酒店卡单次迁移、多卡增删改、偏好重开与清除，及城市数据生成。上一轮已验证助手历史、收藏和 FTS5 查询 |
 | Android Flutter 与 Kotlin 编译、iOS Swift 语法检查 | Android ARM64 Debug 含模型打包和签名验证完成。iOS 未执行完整构建 |
 | Windows Python + LiteRT LM，真实 Gemma 权重，CPU 两线程 | 本机英译中及结合东京条目的问路回答成功。移动端插件另需验证 |
-| 本机完成 157 个权重分块的 SHA-256 校验 | 模型可由脚本重建。Git 不含权重、Flutter SDK、Android SDK 或安装包 |
+| 本机完成 164 个权重分块的 SHA-256 校验 | 模型可由脚本重建。Git 不含权重、Flutter SDK、Android SDK 或安装包 |
 
 早期小型原型 APK 不含本轮模型，请使用 v1.4 内置版。尚未生成 IPA。旧机器曾在安卓模拟器与多项下载并发运行时卡死重启，根因未知。后续按用户要求用低负载方式验证。Windows Python 原型和 Flutter 移动端代码位于不同入口。原机 SDK 在被忽略的 `.dev/`，不要照抄绝对路径。
 

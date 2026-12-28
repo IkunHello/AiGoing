@@ -103,6 +103,10 @@ void main() {
   }
 
   Future<void> send(WidgetTester t, String text) async {
+    if (find.byTooltip('下一句').evaluate().isNotEmpty) {
+      await t.tap(find.byTooltip('下一句'));
+      await t.pump();
+    }
     await t.enterText(find.byType(TextField), text);
     await t.pump();
     await t.tap(find.byTooltip('翻译'));
@@ -113,10 +117,21 @@ void main() {
     'translation before suggestions, stale tail cannot overwrite local turn',
     (t) async {
       final e = await mount(t);
+      final panel = find.byKey(const ValueKey('translation-panel'));
+      final before = t.element(panel);
       await send(t, 'Where would you like to sit?');
+      expect(t.element(panel), same(before));
+      expect(
+        find.descendant(of: panel, matching: find.text('翻译中…')),
+        findsOneWidget,
+      );
+      expect(find.text('Where would you like to sit?'), findsOneWidget);
+      final position = t.getTopLeft(find.text('Where would you like to sit?'));
       final first = e.turns.single;
       first.add('{"translation":"您想坐哪里？"}\n');
       await t.pump();
+      expect(t.element(panel), same(before));
+      expect(t.getTopLeft(find.text('Where would you like to sit?')), position);
       expect(find.text('您想坐哪里？'), findsOneWidget);
       expect(find.text('正在准备建议回复…'), findsOneWidget);
       first.add('{"zh":"窗边","target":"By the window."}\n');
@@ -196,8 +211,9 @@ void main() {
     await send(t, 'Where should we sit?');
     e.turns.single.add('{"translation":"我们坐哪儿？"}\n');
     await t.pump();
-    await t.tap(find.text('我说中文'));
-    await t.pumpAndSettle();
+    await t.tap(find.byIcon(Icons.mic_rounded));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
     expect(e.stopped, 1);
     expect(find.text('正在准备建议回复…'), findsNothing);
     unawaited(e.turns.single.close());

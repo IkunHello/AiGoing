@@ -7,6 +7,20 @@ import 'package:sqlite3/sqlite3.dart';
 import '../lib/travel_tools_store.dart';
 
 void main() {
+  test('language preferences work without translation history tables', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.close);
+    LocalTravelTools(db);
+    SqlLanguageSettings(db).storeSetting('direction', 'zh:ja');
+    expect(SqlLanguageSettings(db).setting('direction'), 'zh:ja');
+    expect(
+      db.select(
+        "SELECT name FROM sqlite_master WHERE name IN ('translation_pairs','translations')",
+      ),
+      isEmpty,
+    );
+  });
+
   test(
     'migrates old hotel once, keeps separate cards, and reopens preferences',
     () {

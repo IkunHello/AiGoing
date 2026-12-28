@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,7 +6,7 @@ import 'turn.dart';
 
 const ink = Color(0xff151d29);
 const mutedText = Color(0xff526476);
-const blue = Color(0xff236cc7);
+const blue = Color(0xff385bea);
 const sky = Color(0xffdceeff);
 const paper = Color(0xcaffffff);
 const edge = Color(0x99ffffff);
@@ -61,10 +62,10 @@ class _MistPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color(0xffdfecf9),
-            Color(0xffeaf4f5),
-            Color(0xffe9f3f4),
-            Color(0xffe4f1f1),
+            Color(0xffeef2ff),
+            Color(0xfff7f8ff),
+            Color(0xfff3f5ff),
+            Color(0xffe8eeff),
           ],
           stops: [0, .4, .76, 1],
         ).createShader(bounds),
@@ -82,12 +83,12 @@ class _MistPainter extends CustomPainter {
       );
     }
 
-    haze(.87, .13, .57, const Color(0xb393c4f6));
-    haze(.06, .08, .39, const Color(0x8dc3ddf8));
+    haze(.87, .13, .57, const Color(0x5098acff));
+    haze(.06, .08, .39, const Color(0x65cedaff));
     haze(.36, .20, .45, const Color(0xcfffffff));
     haze(.47, .32, .32, const Color(0x7de4dbff));
     haze(.1, .5, .5, const Color(0x99ffffff));
-    haze(.81, .72, .55, const Color(0x67d4ebf6));
+    haze(.81, .72, .55, const Color(0x43d8d4ff));
     haze(.34, .84, .46, const Color(0x90ffffff));
   }
 
@@ -95,25 +96,80 @@ class _MistPainter extends CustomPainter {
   bool shouldRepaint(_MistPainter oldDelegate) => false;
 }
 
-class VoiceOrb extends StatelessWidget {
+class VoiceOrb extends StatefulWidget {
   const VoiceOrb({super.key, this.active = false});
   final bool active;
+  @override
+  State<VoiceOrb> createState() => _VoiceOrbState();
+}
+
+class _VoiceOrbState extends State<VoiceOrb>
+    with SingleTickerProviderStateMixin {
+  late final pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2400),
+  );
+  void sync() {
+    if (widget.active && !MediaQuery.disableAnimationsOf(context)) {
+      if (!pulse.isAnimating) pulse.repeat();
+    } else {
+      pulse.stop();
+      pulse.value = 0;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    sync();
+  }
+
+  @override
+  void didUpdateWidget(VoiceOrb old) {
+    super.didUpdateWidget(old);
+    sync();
+  }
+
+  @override
+  void dispose() {
+    pulse.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => RepaintBoundary(
     child: CustomPaint(
       size: const Size.square(104),
-      painter: _OrbPainter(active),
+      painter: _OrbPainter(widget.active, pulse),
     ),
   );
 }
 
 class _OrbPainter extends CustomPainter {
-  const _OrbPainter(this.active);
+  _OrbPainter(this.active, this.pulse) : super(repaint: pulse);
   final bool active;
+  final Animation<double> pulse;
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
-    final radius = size.shortestSide * .45;
+    final phase = pulse.value * 2 * math.pi;
+    final radius = size.shortestSide * (.45 + .035 * math.sin(phase));
+    if (active) {
+      for (final offset in [0.0, .5]) {
+        final t = (pulse.value + offset) % 1;
+        canvas.drawCircle(
+          center,
+          radius + 4 + t * 27,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2
+            ..color = blue.withValues(alpha: .3 * (1 - t)),
+        );
+      }
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(phase);
+      canvas.translate(-center.dx, -center.dy);
+    }
     final bounds = Rect.fromCircle(center: center, radius: radius);
     canvas.drawCircle(
       center,
@@ -156,7 +212,7 @@ class _OrbPainter extends CustomPainter {
       -.38,
       -.18,
       .72,
-      active ? const Color(0xff01b89e) : const Color(0xff397bee),
+      active ? const Color(0xff635bff) : const Color(0xff397bee),
     );
     light(.88, -.1, .53, const Color(0xfbffffff));
     light(-.63, .87, .6, const Color(0xffffffff));
@@ -319,82 +375,6 @@ class _StepperState extends State<AdaptiveStepperBar> {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-class VoiceKey extends StatelessWidget {
-  const VoiceKey({
-    super.key,
-    required this.english,
-    required this.active,
-    required this.enabled,
-    required this.tapMode,
-    required this.tap,
-    required this.begin,
-    required this.end,
-    required this.cancel,
-  });
-  final bool english, active, enabled, tapMode;
-  final VoidCallback tap;
-  final VoidCallback begin, end, cancel;
-  @override
-  Widget build(BuildContext context) {
-    final color = active ? Colors.white : ink;
-    final label = active
-        ? (tapMode ? '点按翻译' : '松开翻译')
-        : english
-        ? '对方说英语'
-        : '我说中文';
-    return Expanded(
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        child: GestureDetector(
-          onTap: enabled ? tap : null,
-          onLongPressStart: (_) => begin(),
-          onLongPressEnd: (_) => end(),
-          onLongPressCancel: cancel,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 56),
-            decoration: active
-                ? BoxDecoration(
-                    color: blue,
-                    borderRadius: BorderRadius.circular(32),
-                  )
-                : glass(floating: true),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  active
-                      ? Icons.graphic_eq
-                      : english
-                      ? Icons.hearing_rounded
-                      : Icons.mic_none_rounded,
-                  size: 21,
-                  color: active
-                      ? color
-                      : english
-                      ? const Color(0xff13887a)
-                      : blue,
-                ),
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }

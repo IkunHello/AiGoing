@@ -1,12 +1,18 @@
-# AiGoing · EchoPass
+# AIGoing · 离线旅行助手
 
 面向中文出境旅客的离线沟通助手。旅客可以听懂对方、调好自己的回复、把外语亮给对方看，也可以在飞行模式下用本地 AI 查询已安装的旅行资料。
 
 **换电脑接手请先读 [HANDOFF.md](HANDOFF.md)**，再按[开发与测试说明](echopass/README.md)运行。AI 编程工具可从 [AGENTS.md](AGENTS.md) 进入。
 
+当前首页支持整块输入、单麦克风录音和语言切换。识别、翻译和结果共用白色面板，没听清时保留原内容。[查看本版界面](echopass/previews/quiet/)
+
+<img src="echopass/previews/quiet/0.png" width="220" alt="翻译首页"> <img src="echopass/previews/quiet/22.png" width="220" alt="录音"> <img src="echopass/previews/quiet/5.png" width="220" alt="译文">
+
+### 快捷回复与随身卡
+
 <img src="echopass/previews/interaction/01-快捷回复.png" width="220" alt="三条双语快捷回复"> <img src="echopass/previews/interaction/02-档位器.png" width="220" alt="住宿晚数档位器"> <img src="echopass/previews/interaction/03-酒店随身卡.png" width="220" alt="酒店随身卡大字展示">
 
-[三张最新交互预览](echopass/previews/interaction/) · [历史设计状态图](echopass/previews/v1.3/README.md) · [原始产品策划](离线出海AI副驾_产品策划案.md) · [技术方案](离线出海AI副驾_技术方案.md)
+[快捷回复与随身卡预览](echopass/previews/interaction/) · [历史设计状态图](echopass/previews/v1.3/README.md) · [原始产品策划](离线出海AI副驾_产品策划案.md) · [技术方案](离线出海AI副驾_技术方案.md)
 
 ## v1.4 开发中
 
