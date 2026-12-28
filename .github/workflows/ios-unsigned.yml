@@ -1,0 +1,46 @@
+name: AIGoing iOS unsigned device build
+on:
+  push:
+    branches: [build/ios-2742712]
+    paths: [.github/workflows/ios-unsigned.yml]
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: echopass
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          channel: stable
+      - name: Resolve dependencies
+        run: |
+          sed -i '' 's|https://pub.flutter-io.cn|https://pub.dev|g' pubspec.lock
+          flutter pub get
+      - name: Compile iPhone application
+        run: |
+          # The final unsigned bundle is assembled on the Mac with verified weights.
+          python3 - <<'PY'
+          from pathlib import Path
+          for name,n in [('ggml-base.bin',9),('gemma-4-E2B-it.litertlm',155)]:
+              for i in range(n):
+                  Path(f'assets/models/{name}.{i:03}.chunk').touch()
+          PY
+          flutter build ios --no-codesign --release --no-pub
+          app=build/ios/iphoneos/Runner.app
+          test -f "$app/Runner"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Runner.zip"
+          shasum -a 256 "$RUNNER_TEMP/Runner.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-native-before-model-assembly
+          path: ${{ runner.temp }}/Runner.zip
+          retention-days: 1
+          compression-level: 0
