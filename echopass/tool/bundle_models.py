@@ -1,5 +1,6 @@
 """Fetch pinned upstream weights and split into bounded Flutter assets."""
 import argparse
+import sys
 import hashlib
 import time
 from pathlib import Path
@@ -9,13 +10,15 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS = [
     ("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1",
      "ggml-base.bin", "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
-    ("litert-community/gemma-4-E2B-it-litert-lm", "6e5c4f1e395deb959c494953478fa5cec4b8008f",
-     "gemma-4-E2B-it.litertlm", "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"),
+    ("tencent/HY-MT1.5-1.8B-GGUF", "265b2e615a7dc9b06c435dc878829ad99a512ba2",
+     "HY-MT1.5-1.8B-Q4_K_M.gguf", "4383ac0c3c8e476de98ff979c2a3f069f8c4fb385e7860cf2d28da896cc477c7"),
+    ("Qwen/Qwen3-0.6B-GGUF", "23749fefcc72300e3a2ad315e1317431b06b590a",
+     "Qwen3-0.6B-Q8_0.gguf", "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"),
 ]
-out = ROOT / "assets/models"
+out = ROOT / "assets/offline"
 out.mkdir(parents=True, exist_ok=True)
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--gemma-file", type=Path, help="Use an already downloaded pinned Gemma file")
+parser.add_argument("--local-dir", type=Path, help="Folder of pinned GGUF files")
 args = parser.parse_args()
 CHUNK = 1 << 24
 
@@ -49,7 +52,7 @@ def verified(parts, size, digest):
     return sha.hexdigest() == digest
 
 
-for (repo, rev, name, digest), size in zip(MODELS, [147951465, 2588147712]):
+for (repo, rev, name, digest), size in zip(MODELS, [147951465, 1133080512, 639446688]):
     count = (size + CHUNK - 1) // CHUNK
     bundled = [out / f"{name}.{index:03}.chunk" for index in range(count)]
     # A same-sized chunk may belong to a different revision. Never mix releases.
@@ -57,10 +60,10 @@ for (repo, rev, name, digest), size in zip(MODELS, [147951465, 2588147712]):
         cache = ROOT / "build/weights" / digest
         cache.mkdir(parents=True, exist_ok=True)
         parts = [cache / part.name for part in bundled]
-        if args.gemma_file and name.endswith(".litertlm"):
-            if args.gemma_file.stat().st_size != size:
-                raise ValueError("Unexpected Gemma file length")
-            with args.gemma_file.open("rb") as source:
+        if args.local_dir and name.endswith(".gguf"):
+            if (args.local_dir / name).stat().st_size != size:
+                raise ValueError("Unexpected GGUF file length")
+            with (args.local_dir / name).open("rb") as source:
                 for part in parts:
                     part.write_bytes(source.read(CHUNK))
         else:
@@ -70,3 +73,5 @@ for (repo, rev, name, digest), size in zip(MODELS, [147951465, 2588147712]):
         for part, target in zip(parts, bundled):
             part.replace(target)
     print(name, count, "chunks verified", flush=True)
+
+subprocess.run([sys.executable, str(ROOT / "tool/bundle_streaming.py")], check=True)

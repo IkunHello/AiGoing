@@ -24,7 +24,7 @@ Output JSON Lines only, one object per line in this order:
 2. Only if relevant: {"suggested_card":null,"stepper":[{"preset":"key"}]}.
 Card: hotel_address, allergy, return_flight, destination or null. Up to two presets from ${presets.join(',')}, only for quantity or preference.
 3. Three distinct short quick_replies, each on its own line: {"zh":"中文","target":"English"}
-${preferred == null ? '' : 'First reply if natural: ${preferred.prompt}.'}
+Each reply must be spoken directly to the other person. Never echo their question or give instructions.
 Do not invent personal facts or preferences. No markdown.
 Input: ${jsonEncode({
       'scene': scene,
@@ -186,7 +186,9 @@ TurnResult parseTurn(String response, Json dictionary, {bool pad = true}) {
 /// Only matches questions about an adjustable value. Template wording and
 /// ranges always come from the reviewed local dictionary.
 List<String> localPresets(String source) {
+  source = source.trim().replaceAll(RegExp(r'\s+'), ' ');
   final rules = <String, String>{
+    'tickets': r'\bhow many (?:\w+ )?tickets?\b',
     'nights': r'how many (?:\w+ )?nights|number of nights',
     'people':
         r'how many (?:people|guests|persons|of you)|party of how many|table for how many',
@@ -204,10 +206,27 @@ List<String> localPresets(String source) {
     'massage_strength':
         r'how much pressure|what (?:massage )?pressure|pressure level',
   };
-  return [
+  final specific = [
     for (final MapEntry(:key, :value) in rules.entries)
       if (RegExp(value, caseSensitive: false).hasMatch(source)) key,
   ];
+  if (specific.isNotEmpty) return specific;
+  // Only use a unitless answer for direct requests for a count.
+  final count = RegExp(
+    r'^(?:(?:so|and|okay|ok|please|then)[, ]+|(?:can|could) you tell me )?how many'
+    r' (?:[a-z-]+ ){0,3}'
+    r'(?:(?:do|will|would|did) you (?:need|want|like|require|take)|are you (?:buying|taking)|(?:can|should|shall) i (?:get|bring|give) (?:you|for you))'
+    r'(?:,? (?:please|in total|altogether|today))?[?!.？]*$',
+    caseSensitive: false,
+  );
+  if (count.hasMatch(source) ||
+      RegExp(
+        r'^how many(?: (?:of (?:these|those|them)|items|pieces|copies|bags|bottles|boxes|units|rooms|sets))?(?:,? please)?[?!.？]*$',
+        caseSensitive: false,
+      ).hasMatch(source)) {
+    return ['quantity'];
+  }
+  return [];
 }
 
 CardKind? cardIntent(String source, [String? modelTag]) {
@@ -366,4 +385,67 @@ Stream<String> _records(Stream<String> pieces) async* {
     }
   }
   if (tail.isNotEmpty) yield tail;
+}
+
+String _normalized(String s) =>
+    s.toLowerCase().replaceAll(RegExp(r"[^a-z0-9一-龥]"), "");
+
+List<Phrase> usefulReplies(
+  String source,
+  String translation,
+  Iterable<Phrase> items,
+) {
+  final seen = {_normalized(source), _normalized(translation)};
+  final result = <Phrase>[];
+  final instructions = RegExp(
+    r'澄清问题|简短直接地回答|用礼貌、委婉|建议回复|你可以(说|回答)|作为一个?AI|回复风格|'
+    r'clarifying question|ask (for )?clarification|first reply|reply style|you (can|should) (say|ask|reply)|'
+    r'answer (briefly|directly)|as an ai|quick_replies|<[/|]?think|^first[,]? (ask|answer|reply)',
+    caseSensitive: false,
+  );
+  for (final item in items) {
+    final a = _normalized(item.$1), b = _normalized(item.$2);
+    if (a.isEmpty ||
+        b.isEmpty ||
+        seen.contains(a) ||
+        seen.contains(b) ||
+        instructions.hasMatch(item.$1) ||
+        instructions.hasMatch(item.$2))
+      continue;
+    seen.addAll([a, b]);
+    result.add(item);
+    if (result.length == 4) break;
+  }
+  return result;
+}
+
+({String zh, List<Phrase> choices})? reviewedAnswer(String input) {
+  final key = input
+      .toLowerCase()
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceFirst(RegExp(r'[?.!]+$'), '')
+      .trim();
+  return switch (key) {
+    'which one do you like' ||
+    'which one do you like better' ||
+    'which one do you prefer' ||
+    'which do you prefer' => (
+      zh: key == 'which one do you like' ? '你喜欢哪一个？' : '你更喜欢哪一个？',
+      choices: const [
+        ('我更喜欢这个。', 'I prefer this one.'),
+        ('都可以。', 'Either is fine with me.'),
+        ('我还没决定。', "I haven't decided yet."),
+      ],
+    ),
+    'who are you' => (
+      zh: '你是谁？',
+      choices: const [
+        ('我是来旅游的。', "I'm a tourist."),
+        ('我只是路过。', "I'm just passing through."),
+        ('请问有什么事吗？', 'How can I help you?'),
+      ],
+    ),
+    _ => null,
+  };
 }

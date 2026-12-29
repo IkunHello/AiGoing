@@ -1,8 +1,28 @@
-# EchoPass v1.4 开发中 · 跨电脑开发交接
+# AIGoing v1.5 本地测试 · 跨电脑开发交接
 
 仓库 [IkunHello/AiGoing](https://github.com/IkunHello/AiGoing) · 分支 `main` · 实际应用目录 `echopass/`。首版内置模型。先读 [v1.4 计划与开发记录](V1.4.md)。用 `git log -1 --oneline` 确认拉到的提交。
 
-## AIGoing 当前版本
+## 当前版本 v1.5 · 数量档位与开放问答
+
+英语译中文时，How many do you need 等通用数量问句与票数使用 1～99 档位，保留原有专用档位，改值后可播报和大字展示。[数量预览](echopass/previews/v1.5/quantity.png) · [问候预览](echopass/previews/v1.5/greeting.png)。howareyou 等完整问候从本地分组抽取三条双语答句，旅程、用餐、计划等已覆盖话题从本地候选抽取并由 Qwen 排序。不识别的问法仍可能只有译文。51 个高频意图、306 种问法、14 个档位。32 项交互测试、90 个页面预览、3 项数据校验通过。AIGoing-replies.apk 复用带音色的 ARM64 调试底包，签名、对齐、CRC、分块和新词典校验通过，未装机。SHA-256 cb4b79223d1bf5257f3c76c7743c8b7d5a62f1d715c6f45332421ee72e7f2994。
+
+## v1.5 · 中英离线朗读修复
+
+Android 8.0 及以上优先用本地 MeloTTS 中英混合单音色（约 60.6 MB）和 AAudio 输出。点击模型列表内中文、英文按钮分别试听。其他语种沿用系统离线语音，同语言回退允许不同地区。英文词典外词汇、专名和数字读法仍需实测。脚本和分块路径见 [开发说明](echopass/README.md)。
+
+AIGoing-voice.apk 复用 ARM64 调试底包，SHA-256 为 32c15ae116e3b8fa54f054a7554b43daea2ff393cb3910b7d5de1a94c428ac9d。已覆盖安装在小米真机并启动。中英文试听分别向 AudioTrack 交付 91,352 和 72,704 帧，AAudio 正常关闭。未人工核验外放听感，每次试听需初始化模型，注意首次延迟。Windows 三段中英文合成均返回非静音波形。28 项 UI 测试、87 个状态、静态分析、签名、对齐、CRC 与分块内容检查通过。
+
+## v1.5 · 首个测试包
+
+移动端按最新决定移除 Gemma 及 flutter_gemma。翻译使用腾讯 HY-MT1.5 1.8B Q4_K_M，离线助手和推荐排序使用 Qwen3 0.6B Q8_0，均通过 llamadart 在本地运行。旧版 Python 桌面原型未迁移。当前权重目录为 echopass/assets/offline，构建步骤见 [开发说明](echopass/README.md)。
+
+- [录音界面](echopass/previews/v1.5/streaming.png)持续显示原文。中英使用双语 Zipformer 在线解码接口（完全在端侧），其他语种及自动检测使用 Whisper Base 分段更新，停录复核。30 秒上限。尚需验证真机麦克风、语种切换、长句尾字和噪声表现。
+- 译文独立流式显示。Who are you 和 Which one do you like 等命中本地审核短句。Qwen 自由生成测试出现跑题、复读和错误语言，因此普通英译中推荐只让模型选择本地候选编号，偏好只在本地排序，未命中可不出建议。对话中的事实回答可能出错，优先核对资料来源。继续扩展 reply_bank.dart 和测试。
+- Windows 离线测试绕过短句库，一次冷加载并完成 Who are you 约 1.30 秒，下一句 Which one do you like 约 0.23 秒。三段中英混合音频结束前分别返回 17、9、14 次临时结果，有误识别。非 Android 性能结果。主工程和 UI 分析通过，28 项 UI 子包测试、3 项数据库测试、87 个界面状态渲染通过。
+- E 盘本地 echopass/build/AIGoing-v1.5.apk 复用原生调试底包（app.echopass.repair），替换 Flutter 代码、模型资源及 ARM64 推理库。缺少完整 Android SDK，未完成 Gradle 源码构建。v2/v3 签名、zipalign、CRC、130 个分块及库清单通过检查，已在 USB 真机完成安装和启动。SHA-256 为 6d95f12f17f48ef5150e7af6a56fe785c8c0bbef5293d7e02387009d12114848。先验证 Android 原生加载、飞行模式翻译、切后台、内存与温度，再考虑发布。旧版已解压的 Gemma 不会被自动删除。
+- [腾讯许可](echopass/assets/offline/HY-MT-LICENSE.txt)不覆盖欧盟、英国、韩国。公开分发前确认授权范围、运营主体披露和许可证要求。勿上传权重和签名。
+
+## 旧版 v1.4 历史记录（不代表 v1.5 状态）
 
 首页未听清或转写为空时保留原面板和上次译文，移除红字及重录、改用打字、用快说整行，保留权限提示。24 项测试、87 个状态渲染和静态分析通过。复用原生组件的调试包 echopass/build/AIGoing-quiet.apk 已通过签名、对齐及双模型校验，已通过 USB 安装到小米 Civi 4 Pro 并冷启动成功。
 

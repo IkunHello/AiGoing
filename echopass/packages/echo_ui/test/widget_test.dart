@@ -11,6 +11,8 @@ class FakeEngine implements DeviceEngine, OfflineChecks {
   String? startError;
   String? finishError;
   @override
+  Future<void> cancelRecording() async {}
+  @override
   Future<void> start() async {
     if (startError != null) throw startError!;
   }

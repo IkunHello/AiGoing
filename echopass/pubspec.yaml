@@ -8,11 +8,13 @@ dependencies:
     path: packages/echo_ui
   flutter:
     sdk: flutter
+  ffi: ^2.1.0
   crypto: ^3.0.6
   sqlite3: ^3.0.0
-  flutter_gemma: 0.16.5
+  llamadart: 0.38.0
   whisper_ggml_plus: 1.5.2
   flutter_tts: 4.2.5
+  sherpa_onnx: 2.0.4
   record: ^6.1.0
   file_picker: ^10.3.3
   flutter_riverpod: ^3.0.0
@@ -24,5 +26,5 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/models/
+    - assets/offline/
     - assets/data/

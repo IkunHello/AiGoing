@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1016" height="1042" viewBox="0 0 1016 1042">
+<defs><linearGradient id="mist" x2="0.8" y2="1"><stop stop-color="#edf1f8"/><stop offset=".55" stop-color="#f7f9fd"/><stop offset="1" stop-color="#eff3fa"/></linearGradient></defs>
+<rect width="1016" height="1042" fill="url(#mist)"/>
+<g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" fill="#252830">
+<text x="72" y="109" font-size="25" fill="#676d78">「 AIGoing · 离线出行顾问 」</text>
+<text x="76" y="206" font-size="42">刚到东京，没网也能问路</text>
+<text x="76" y="278" font-size="43" font-weight="700">Qwen3 0.6B + 本地 RAG 知识库</text>
+<g font-size="24" fill="#545c69">
+<text x="76" y="355">“第一次在东京坐电车，换乘时要注意什么？”</text>
+<text x="76" y="400">用户可以直接用中文提问。助手从手机里的城市资料包检索相关内容，</text>
+<text x="76" y="445">整理成简短回答，并标明资料来源。整个过程无需联网。</text>
+</g>
+<text x="76" y="570" font-size="30" font-weight="700">哪些问题离线能答？</text>
+<g font-size="24" fill="#545c69">
+<text x="76" y="630">换乘规则可以查本地资料，但“今天的航班延误了吗？”需要实时数据。</text>
+<text x="76" y="675">遇到这类问题，助手会说明离线限制，提醒用户查看现场公告。</text>
+</g>
+<text x="76" y="795" font-size="30" font-weight="700">连续追问时，控制内存占用</text>
+<g font-size="24" fill="#545c69">
+<text x="76" y="855">每次回答最多参考最近 5 轮对话。根据手机总内存和当前可用内存，</text>
+<text x="76" y="900">模型空闲 30、90 或 180 秒后自动卸载，为其他应用腾出空间。</text>
+</g></g></svg>

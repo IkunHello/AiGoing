@@ -46,11 +46,22 @@ flutter {
 
 
 val verifyBundledModels by tasks.registering {
-    val models = file("../../assets/models")
+    val models = file("../../assets/offline")
     doLast {
         val chunk = 16L * 1024 * 1024
         mapOf(
-            "gemma-4-E2B-it.litertlm" to 2588147712L,
+            "HY-MT1.5-1.8B-Q4_K_M.gguf" to 1133080512L,
+            "Qwen3-0.6B-Q8_0.gguf" to 639446688L,
+            "voice-date.fst" to 59154L,
+            "voice-lexicon.txt" to 6837671L,
+            "voice-model.int8.onnx" to 53517430L,
+            "voice-number.fst" to 64482L,
+            "voice-phone.fst" to 88630L,
+            "voice-tokens.txt" to 655L,
+            "live-tokens.txt" to 56317L,
+            "live-encoder-epoch-99-avg-1.int8.onnx" to 181895032L,
+            "live-decoder-epoch-99-avg-1.onnx" to 13876452L,
+            "live-joiner-epoch-99-avg-1.int8.onnx" to 3228404L,
             "ggml-base.bin" to 147951465L
         ).forEach { (name, size) ->
             for (index in 0L..((size - 1) / chunk)) {

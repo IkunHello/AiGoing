@@ -1,3 +1,4 @@
+import 'package:echo_ui/reply_bank.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -32,6 +33,39 @@ class Delayed extends FakeEngine implements TurnStream {
   }
 }
 
+class LocalPipeline extends Delayed implements LiveSpeech, SplitInference {
+  void Function(String)? hypothesis;
+  final translation = StreamController<String>();
+  final recommendations = StreamController<String>();
+  int translations = 0, requests = 0;
+  @override
+  Future<void> startLive(String language, void Function(String) update) async {
+    hypothesis = update;
+  }
+
+  @override
+  Future<String> finish(bool incoming) async => 'Which one do you like?';
+  @override
+  Future<void> prepareSpeech() async {}
+  @override
+  Future<bool> speechReady() async => true;
+  @override
+  Stream<String> translateText(String text, String from, String to) {
+    translations++;
+    return translation.stream;
+  }
+
+  @override
+  Stream<String> suggest(
+    String source,
+    String translation,
+    List<String> options,
+  ) {
+    requests++;
+    return recommendations.stream;
+  }
+}
+
 void main() {
   final List rows = jsonDecode(
     File('../../assets/data/fast_intents.json').readAsStringSync(),
@@ -40,9 +74,9 @@ void main() {
     File('../../assets/data/presets.json').readAsStringSync(),
   )['en'];
   final fast = FastIntents(rows);
-  test('50 intents, 300 unique questions and 12 validated controls', () {
+  test('51 intents, 306 unique questions and 14 validated controls', () {
     final keys = <String?>{};
-    expect(rows, hasLength(50));
+    expect(rows, hasLength(51));
     for (final row in rows) {
       expect(row['forms'], hasLength(6));
       for (final question in row['forms']) {
@@ -85,8 +119,8 @@ void main() {
     expect(idleRetention(11200, 5400).inSeconds, 180);
   });
 
-  Future<Delayed> mount(WidgetTester t) async {
-    final e = Delayed();
+  Future<Delayed> mount(WidgetTester t, [Delayed? provided]) async {
+    final e = provided ?? Delayed();
     await t.binding.setSurfaceSize(const Size(375, 812));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(
@@ -112,6 +146,164 @@ void main() {
     await t.tap(find.byTooltip('翻译'));
     await t.pump();
   }
+
+  test(
+    'drop bilingual echoes, preference instructions and near duplicates',
+    () {
+      expect(
+        usefulReplies('which one do you like', '你喜欢哪一个？', const [
+          ('先问一个澄清问题。', 'First ask a clarifying question.'),
+          ('你喜欢哪个？', 'Which one do you like?'),
+          ('我喜欢这个。', 'I like this one!'),
+          ('我选这个', 'I LIKE THIS ONE.'),
+        ]),
+        [('我喜欢这个。', 'I like this one!')],
+      );
+      expect(reviewedAnswer('Who are you and what do you want?'), isNull);
+    },
+  );
+
+  test('generic counts preserve specific units and exclude prices', () {
+    for (final q in [
+      'HOW MANY DO YOU NEED',
+      'How many of these would you like?',
+      'How many bags do you need?',
+      'How many, please?',
+    ]) {
+      expect(localPresets(q), ['quantity'], reason: q);
+    }
+    expect(localPresets('How many tickets do you need?'), ['tickets']);
+    expect(localPresets('How many nights do you need?'), ['nights']);
+    for (final q in [
+      'How much do you need?',
+      'How many times did you visit?',
+      'How many are left?',
+      'How many do you need to cancel?',
+    ]) {
+      expect(localPresets(q), isEmpty, reason: q);
+    }
+  });
+  testWidgets('count shortcut adjusts, speaks and displays the chosen number', (
+    t,
+  ) async {
+    final e = LocalPipeline();
+    await mount(t, e);
+    await send(t, 'how many do you need?');
+    await t.pumpAndSettle();
+    expect(e.translations, 0);
+    expect(find.text('1个'), findsOneWidget);
+    expect(find.text('One, please.'), findsOneWidget);
+    await t.tap(find.byTooltip('增加'));
+    await t.pumpAndSettle();
+    expect(find.text('2个'), findsOneWidget);
+    expect(find.text('2, please.'), findsOneWidget);
+    await t.tap(find.text('播报英语'));
+    await t.pump();
+    expect(e.spoken, ['2, please.']);
+    await t.tap(find.text('大字展示'));
+    await t.pumpAndSettle();
+    expect(find.text('2, please.'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('减少'));
+    await t.pumpAndSettle();
+    expect(find.text('1个'), findsOneWidget);
+  });
+
+  test('greeting matches whole utterances and provides varied responses', () {
+    for (final q in [
+      'How are you?',
+      'HOWAREYOU',
+      'Hello, how are you doing today?',
+      'How have you been?',
+    ]) {
+      final choices = smallTalk(q)!.choices;
+      expect(choices.toSet(), hasLength(3));
+      expect(choices.where((v) => v.$2.endsWith('?')), hasLength(1));
+    }
+    expect(smallTalk('How are you getting to the airport?'), isNull);
+    expect(conversationOptions('How was your trip?'), hasLength(4));
+    expect(conversationOptions('What would you like to eat?'), hasLength(4));
+  });
+  testWidgets(
+    'joined greeting offers three speakable replies without inference',
+    (t) async {
+      final e = LocalPipeline();
+      await mount(t, e);
+      await send(t, 'howareyou');
+      await t.pumpAndSettle();
+      expect(e.translations, 0);
+      expect(find.text('你好吗？'), findsOneWidget);
+      expect(find.text('建议回复'), findsOneWidget);
+      expect(find.byTooltip('增加'), findsNothing);
+    },
+  );
+  testWidgets('common question opens instantly without a model request', (
+    t,
+  ) async {
+    final e = LocalPipeline();
+    await mount(t, e);
+    await send(t, 'Who are you?');
+    await t.pumpAndSettle();
+    expect(find.text('你是谁？'), findsOneWidget);
+    expect(e.translations, 0);
+    expect(e.requests, 0);
+  });
+
+  testWidgets('recording shows revisions and keeps only final answer', (
+    t,
+  ) async {
+    final e = LocalPipeline();
+    await mount(t, e);
+    await t.tap(find.byTooltip('交换语言'));
+    await t.pump();
+    final panel = t.element(find.byKey(const ValueKey('translation-panel')));
+    await t.tap(find.byIcon(Icons.mic_rounded));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+    e.hypothesis!('Which won');
+    await t.pump();
+    expect(find.text('Which won'), findsOneWidget);
+    e.hypothesis!('Which one');
+    await t.pump();
+    expect(find.text('Which won'), findsNothing);
+    expect(find.text('Which one'), findsOneWidget);
+    expect(
+      t.element(find.byKey(const ValueKey('translation-panel'))),
+      same(panel),
+    );
+    await t.tap(find.byTooltip('停止并翻译'));
+    await t.pumpAndSettle();
+    e.hypothesis!('late');
+    await t.pump();
+    expect(find.text('late'), findsNothing);
+    expect(find.text('我更喜欢这个。'), findsOneWidget);
+    expect(e.translations, 0);
+  });
+
+  testWidgets('HY streams before Qwen and rejects bad suggestions', (t) async {
+    final e = LocalPipeline();
+    await mount(t, e);
+    await send(t, 'Where would you like to sit?');
+    e.translation.add('您想');
+    await t.pump();
+    expect(find.text('您想'), findsOneWidget);
+    expect(e.requests, 0);
+    e.translation.add('坐哪里？');
+    unawaited(e.translation.close());
+    await t.pump();
+    await t.pump();
+    expect(find.text('您想坐哪里？'), findsOneWidget);
+    expect(e.requests, 1);
+    e.recommendations.add(
+      '{"zh":"您想坐哪里？","target":"Where would you like to sit?"}\n{"zh":"先问一个澄清问题","target":"First ask a clarifying question."}\n{"zh":"靠窗，谢谢","target":"By the window, please."}\n',
+    );
+    unawaited(e.recommendations.close());
+    await t.pumpAndSettle();
+    expect(find.text('靠窗，谢谢。'), findsOneWidget);
+    expect(find.textContaining('先问'), findsNothing);
+    expect(find.text('您想坐哪里？'), findsOneWidget);
+  });
 
   testWidgets(
     'translation before suggestions, stale tail cannot overwrite local turn',

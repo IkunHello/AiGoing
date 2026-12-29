@@ -11,3 +11,5 @@ build/
 /assets/models/*.chunk
 
 __pycache__/
+/.live-*.part
+/assets/offline/*.chunk

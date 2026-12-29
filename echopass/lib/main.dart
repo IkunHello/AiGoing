@@ -32,6 +32,8 @@ Future<void> main() async {
   } catch (_) {
     // Keep the previous hotel card available if migration cannot complete.
   }
+  final native = NativeEngine();
+  WidgetsBinding.instance.addPostFrameCallback((_) => native.warm());
   runApp(
     ProviderScope(
       overrides: [
@@ -40,7 +42,7 @@ Future<void> main() async {
         if (tools != null)
           languageSettings.overrideWithValue(SqlLanguageSettings(tools.db)),
         assistantStore.overrideWithValue(assistant),
-        device.overrideWithValue(NativeEngine()),
+        device.overrideWithValue(native),
         fastIntents.overrideWithValue(fast),
         presets.overrideWithValue(dictionary['en']),
       ],

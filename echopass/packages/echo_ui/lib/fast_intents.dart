@@ -39,10 +39,9 @@ class FastIntents {
       controls: preset == null
           ? <Adjustment>[]
           : adjustmentsFor([preset], dictionary, []),
-      replies: {
-        ...suggestions,
-        ...clarify,
-      }.take(preset == null ? 3 : 2).toList(),
+      replies: preset == "quantity" || preset == "tickets"
+          ? <Phrase>[]
+          : {...suggestions, ...clarify}.take(preset == null ? 3 : 2).toList(),
     );
   }
 }

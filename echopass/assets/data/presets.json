@@ -1,5 +1,27 @@
 {
   "en": {
+    "quantity": {
+      "mode": "number",
+      "label_zh": "数量",
+      "unit_zh": "个",
+      "min": 1,
+      "max": 99,
+      "step": 1,
+      "default": 1,
+      "template_singular": "One, please.",
+      "template_plural": "{value}, please."
+    },
+    "tickets": {
+      "mode": "number",
+      "label_zh": "票数",
+      "unit_zh": "张",
+      "min": 1,
+      "max": 99,
+      "step": 1,
+      "default": 1,
+      "template_singular": "One ticket, please.",
+      "template_plural": "{value} tickets, please."
+    },
     "nights": {
       "mode": "number",
       "label_zh": "住宿晚数",

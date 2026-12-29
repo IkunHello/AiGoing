@@ -133,7 +133,7 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       await send('Where would you like to sit today?', reply);
-      expect(engine.queries.last, contains(ReplyStyle.clarify.prompt));
+      expect(engine.queries.last, isNot(contains(ReplyStyle.clarify.prompt)));
 
       await send('How many nights are you staying?', '{"translation":"您住几晚？"}');
       await tester.tap(find.byTooltip('增加'));

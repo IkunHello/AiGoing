@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:echo_ui/ui.dart';
+import 'package:echo_ui/fast_intents.dart';
 import 'package:echo_ui/assistant_data.dart';
 import 'package:echo_ui/dialogue.dart';
 import 'package:echo_ui/port.dart';
@@ -92,7 +93,13 @@ class PreviewStore implements AssistantStore {
       : [];
 }
 
-class PreviewEngine implements DeviceEngine, ChatEngine {
+class PreviewEngine implements DeviceEngine, ChatEngine, LiveSpeech {
+  @override
+  Future<void> startLive(String code, void Function(String) update) async {
+    await start();
+    update(code == 'en' ? 'How many nights' : '我想办理入住');
+  }
+
   int chatCalls = 0;
   @override
   Stream<String> generate(List<String> prompts) async* {
@@ -216,6 +223,21 @@ void main() {
             device.overrideWithValue(engine),
             assistantStore.overrideWithValue(store),
             presets.overrideWithValue(dictionary!),
+            fastIntents.overrideWithValue(
+              FastIntents(
+                (jsonDecode(
+                          File(
+                            '../../assets/data/fast_intents.json',
+                          ).readAsStringSync(),
+                        )
+                        as List)
+                    .where(
+                      (row) =>
+                          const {'quantity', 'tickets'}.contains(row['preset']),
+                    )
+                    .toList(),
+              ),
+            ),
             travelTools.overrideWithValue(travelStore),
           ],
           child: MediaQuery(
@@ -522,7 +544,7 @@ void main() {
     await snap('全部模型已就绪');
     for (final (model, label) in [
       (DeviceEngine.asr, '文字翻译已就绪'),
-      (DeviceEngine.gemma, '语音模型已准备'),
+      (DeviceEngine.translator, '语音模型已准备'),
     ]) {
       engine.installed.remove(model);
       await tap(find.byTooltip('返回'));
@@ -533,7 +555,12 @@ void main() {
     await tap(find.byTooltip('返回'));
     await query('我想办理入住', 'I would like to check in.');
     await reset();
+    await query('howareyou', '你好吗？');
+    await snap('问候回复');
+    await reset();
     for (final example in [
+      ('quantity', 'how many do you need?', '您需要多少个？'),
+      ('tickets', 'How many tickets do you need?', '您需要几张票？'),
       ('people', 'Table for how many?', '请问几位？'),
       ('days', 'How many days?', '需要几天？'),
       ('portions', 'How many portions?', '需要几份？'),

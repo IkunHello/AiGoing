@@ -1,3 +1,4 @@
+import 'reply_bank.dart';
 import 'mic_lens.dart';
 import 'languages.dart';
 import 'language_settings.dart';
@@ -156,8 +157,12 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
       }
     }
 
-    final text = await check(() => engine.exists(DeviceEngine.gemma));
-    final voice = await check(() => engine.exists(DeviceEngine.asr));
+    final text = await check(() => engine.exists(DeviceEngine.translator));
+    final voice =
+        await check(() => engine.exists(DeviceEngine.asr)) &&
+        (engine is! SplitInference ||
+            await check(() => engine.exists(DeviceEngine.assistant)) &&
+                await check(() => (engine as SplitInference).speechReady()));
     final checks = engine;
     final speech =
         checks is OfflineChecks &&
@@ -176,6 +181,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
 
   int generation = 0;
   bool suggesting = false;
+  String partial = '', draftTranslation = '';
   String pendingSource = '';
 
   TurnStream? get streaming =>
@@ -210,6 +216,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     stopSuggestions();
     WidgetsBinding.instance.removeObserver(this);
     limit?.cancel();
+    if (recording) unawaited(engine.cancelRecording());
     input.dispose();
     scroll.dispose();
     focus.removeListener(refreshFocus);
@@ -246,6 +253,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     final jobId = ++generation;
     setState(() {
       pendingSource = '';
+      draftTranslation = '';
       status = label;
       error = '';
       recordingError = false;
@@ -351,6 +359,21 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
         return;
       }
     }
+    final reviewed = structured
+        ? smallTalk(source) ?? reviewedAnswer(source)
+        : null;
+    if (reviewed != null) {
+      clear();
+      original = source;
+      resultIncoming = true;
+      translation = reviewed.zh;
+      replies = preferredReplies(reviewed.choices, preferred);
+      selectionScene = effectiveScene;
+      input.clear();
+      mark('local_translation');
+      if (scroll.hasClients) scroll.jumpTo(0);
+      return;
+    }
     final hit = structured
         ? ref.read(fastIntents)?.lookup(source, dictionary)
         : null;
@@ -367,6 +390,92 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
       input.clear();
 
       if (scroll.hasClients) scroll.jumpTo(0);
+      return;
+    }
+    final split = engine;
+    if (split is SplitInference) {
+      final ai = split as SplitInference;
+      final id = generation;
+      bool active() => mounted && id == generation && !muted;
+      final buffer = StringBuffer();
+      try {
+        await for (final delta in ai.translateText(modelSource, from, to)) {
+          if (!active()) return;
+          buffer.write(delta);
+          if (delta.isNotEmpty) {
+            if (draftTranslation.isEmpty) mark('first_translation_token');
+            setState(
+              () => draftTranslation = buffer.toString().replaceAll(
+                privateCardMarker,
+                '［本地资料］',
+              ),
+            );
+          }
+        }
+        if (!active()) return;
+        final text = buffer.toString().trim();
+        if (text.isEmpty) throw '未能翻译，请重试';
+        clear();
+        original = source;
+        resultIncoming = incoming;
+        redactedResult = source != modelSource;
+        translation = text.replaceAll(privateCardMarker, '［本地资料］');
+        resultNeedsReview = needsReview(modelSource, translation);
+        if (resultNeedsReview) {
+          error = '原文和译文的数字不一致，请核对后重新翻译';
+          input.text = source;
+          return;
+        }
+        input.clear();
+        mark('translation');
+        if (scroll.hasClients) scroll.jumpTo(0);
+        if (!structured) {
+          if (incoming) replies = clarify;
+          return;
+        }
+        suggestedCard = initialCard;
+        controls = adjustmentsFor(hints, dictionary, []);
+        selectionScene = effectiveScene;
+        if (controls.isNotEmpty) return;
+        final conversational = conversationOptions(source);
+        final bank = usefulReplies(
+          source,
+          text,
+          conversational.isEmpty
+              ? replyOptions(source)
+              : (conversational.toList()..shuffle()),
+        );
+        if (bank.isEmpty) return;
+        setState(() {
+          status = '';
+          pendingSource = '';
+          suggesting = true;
+        });
+        var ranked = bank;
+        try {
+          await WidgetsBinding.instance.endOfFrame;
+          if (!active()) return;
+          final index = await ai.suggest(modelSource, text, [
+            for (final item in bank) item.$2,
+          ]).join();
+          ranked = rankReplies(bank, index);
+        } catch (_) {
+          // Only reviewed, context-specific answers can be shown.
+        }
+        if (!active()) return;
+        setState(() {
+          replies = preferredReplies(
+            ranked,
+            preferred,
+          ).take(controls.isEmpty ? 3 : 2).toList();
+        });
+        mark('reply_${replies.length}');
+      } finally {
+        if (mounted && id == generation) {
+          suggesting = false;
+          refreshReadiness();
+        }
+      }
       return;
     }
     final query = structured
@@ -419,7 +528,11 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
             if (controls.isEmpty)
               controls = adjustmentsFor(hints, dictionary, turn.controls);
             final previous = replies.length;
-            replies = turn.replies.take(controls.isEmpty ? 3 : 2).toList();
+            replies = usefulReplies(
+              source,
+              translation,
+              turn.replies,
+            ).take(controls.isEmpty ? 3 : 2).toList();
             if (replies.length > previous) mark('reply_${replies.length}');
           });
         }
@@ -492,7 +605,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     controls = adjustmentsFor(hints, dictionary, turn!.controls);
     selectionScene = effectiveScene;
     replies = preferredReplies(
-      turn.replies,
+      usefulReplies(source, translation, turn.replies),
       preferred,
     ).take(controls.isEmpty ? 3 : 2).toList();
   }
@@ -507,7 +620,22 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     held = true;
     await run('准备麦克风…', () async {
       try {
-        await engine.start();
+        partial = '';
+        final speech = engine;
+        final id = generation;
+        if (speech is LiveSpeech) {
+          await (speech as LiveSpeech).startLive(from, (text) {
+            if (mounted &&
+                id == generation &&
+                held &&
+                !muted &&
+                text != partial) {
+              setState(() => partial = text);
+            }
+          });
+        } else {
+          await engine.start();
+        }
       } catch (e) {
         recordingError = true;
         microphoneError = e.toString().contains('麦克风权限');
@@ -532,6 +660,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     status = '';
     final elapsed = Stopwatch()..start();
     run('识别中…', () async {
+      final id = generation;
       final String text;
       try {
         final recorder = engine;
@@ -545,7 +674,7 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
       } finally {
         refreshReadiness();
       }
-      if (!mounted || text.trim().isEmpty) return;
+      if (!mounted || muted || id != generation || text.trim().isEmpty) return;
 
       input.text = text;
       await translate(text, sinceRelease: elapsed);
@@ -931,7 +1060,16 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
         const Divider(height: 22),
         if (waiting || translation.isNotEmpty)
           Text(labelOf(to), style: const TextStyle(color: blue, fontSize: 13)),
-        if (waiting)
+        if (waiting && draftTranslation.isNotEmpty)
+          Text(
+            draftTranslation,
+            style: const TextStyle(
+              fontSize: 27,
+              fontWeight: FontWeight.w600,
+              height: 1.45,
+            ),
+          )
+        else if (waiting)
           inlineStatus()
         else ...[
           if (translation.isNotEmpty)
@@ -1512,10 +1650,15 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
     setState(() => preparing = true);
     try {
       await run('正在准备文字翻译（1 / 2）…', () async {
-        await engine.install(DeviceEngine.gemma);
+        await engine.install(DeviceEngine.translator);
         if (!mounted) return;
         setState(() => status = '正在准备语音翻译（2 / 2）…');
         await engine.install(DeviceEngine.asr);
+        final ai = engine;
+        if (ai is SplitInference) {
+          await (ai as SplitInference).prepareSpeech();
+          await engine.install(DeviceEngine.assistant);
+        }
       });
     } finally {
       if (mounted) {
@@ -1538,19 +1681,38 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
               children: [
                 ListTile(
                   leading: Icon(Icons.auto_awesome_rounded, color: blue),
-                  title: Text('Gemma 4 E2B'),
-                  subtitle: Text('翻译与离线对话'),
-                  trailing: Text('2.59 GB'),
+                  title: Text('HY-MT1.5 1.8B'),
+                  subtitle: Text('腾讯混元 · 离线翻译'),
+                  trailing: Text('1.13 GB'),
+                ),
+                Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading: Icon(Icons.chat_bubble_outline, color: blue),
+                  title: Text('Qwen3 0.6B'),
+                  subtitle: Text('离线对话与推荐回复'),
+                  trailing: Text('639 MB'),
+                ),
+                Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading: Icon(Icons.mic_none, color: blue),
+                  title: Text('Zipformer'),
+                  subtitle: Text('中英流式识别'),
+                  trailing: Text('199 MB'),
                 ),
                 Divider(height: 1, indent: 16, endIndent: 16),
                 ListTile(
                   leading: Icon(Icons.graphic_eq, color: blue),
                   title: Text('Whisper Base'),
-                  subtitle: Text('离线语音识别'),
+                  subtitle: Text('多语种分段识别'),
                   trailing: Text('148 MB'),
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'AIGoing 本地测试版与腾讯无关联，未经腾讯赞助或背书。腾讯模型许可范围不含欧盟、英国和韩国。',
+            style: TextStyle(color: mutedText, fontSize: 13),
           ),
           const SizedBox(height: 20),
           const Text(
@@ -1561,29 +1723,6 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
             '首次准备请预留约 3 GB，完成后可开飞行模式试译。',
             style: TextStyle(color: mutedText, fontSize: 13),
           ),
-          const SizedBox(height: 12),
-          for (final (label, available) in [
-            ('文字翻译', state?.text),
-            ('语音翻译', state?.voice),
-            ('离线朗读（中英）', state?.speech),
-          ])
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                available == true ? Icons.check_circle : Icons.info_outline,
-                color: available == true ? green : mutedText,
-              ),
-              title: Text(label),
-              subtitle: Text(
-                available == true
-                    ? (label.startsWith('离线朗读') ? '已检测到本地音色' : '模型文件已准备')
-                    : available == null
-                    ? '正在检查'
-                    : '待准备',
-              ),
-            ),
-          if (state?.speech == false)
-            const Text('请在系统的文字转语音设置中安装中文和英语音色。也可以一直用大字展示。'),
           const SizedBox(height: 12),
           if (state?.voice != true)
             FilledButton(
@@ -1600,10 +1739,40 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                     },
               child: const Text('试说一句'),
             ),
+          for (final (label, available) in [
+            ('文字翻译', state?.text),
+            ('语音翻译', state?.voice),
+            ('离线朗读（中英）', state?.speech),
+          ])
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                available == true ? Icons.check_circle : Icons.info_outline,
+                color: available == true ? green : mutedText,
+              ),
+              title: Text(label),
+              subtitle: Text(
+                available == true
+                    ? (label.startsWith('离线朗读') ? '中英离线音色可用' : '模型文件已准备')
+                    : available == null
+                    ? '正在检查'
+                    : '待准备',
+              ),
+            ),
+          if (state?.speech == false)
+            const Text('请在系统的文字转语音设置中安装中文和英语音色。也可以一直用大字展示。'),
+          const SizedBox(height: 12),
+          if (state?.speech == true)
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => speak('你好，请问去车站怎么走？', english: false),
+              child: const Text('试听中文音色'),
+            ),
           if (state?.speech == true)
             OutlinedButton(
               onPressed: busy ? null : () => speak('Hello, can you help me?'),
-              child: const Text('试听离线音色'),
+              child: const Text('试听英文音色'),
             ),
         ],
       );
@@ -1773,35 +1942,34 @@ class _HomeState extends ConsumerState<Home> with WidgetsBindingObserver {
                     ? phrases()
                     : tab == 2
                     ? resources()
-                    : recording
-                    ? Center(
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const VoiceOrb(active: true),
-                              const SizedBox(height: 16),
-                              Text(
-                                status,
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                '${labelOf(from)} → ${labelOf(to)}',
-                                style: const TextStyle(color: mutedText),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
                     : Container(
                         key: const ValueKey('translation-panel'),
                         margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                         decoration: glass(radius: 28),
                         clipBehavior: Clip.antiAlias,
-                        child: busy && pendingSource.isEmpty
+                        child: recording || status == '识别中…'
+                            ? ListView(
+                                padding: const EdgeInsets.all(24),
+                                children: [
+                                  Text(
+                                    '${labelOf(from)} · $status',
+                                    style: const TextStyle(color: blue),
+                                  ),
+                                  const SizedBox(height: 20),
+                                  Semantics(
+                                    liveRegion: true,
+                                    child: Text(
+                                      partial,
+                                      key: const ValueKey('live-transcript'),
+                                      style: const TextStyle(
+                                        fontSize: 26,
+                                        height: 1.45,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : busy && pendingSource.isEmpty
                             ? ListView(
                                 padding: const EdgeInsets.all(24),
                                 children: [inlineStatus()],

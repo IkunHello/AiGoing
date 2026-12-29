@@ -36,7 +36,7 @@ class DataTests(unittest.TestCase):
 
     def test_dictionary(self):
         presets = json.loads((DATA/'presets.json').read_text(encoding='utf8'))['en']
-        self.assertEqual(len(presets), 12)
+        self.assertEqual(len(presets), 14)
         for entry in presets.values():
             if entry['mode'] == 'number':
                 self.assertIn(entry['default'], range(entry['min'],entry['max']+1,entry['step']))

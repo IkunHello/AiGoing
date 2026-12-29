@@ -1,0 +1,4 @@
+Tencent HY is licensed under the Tencent HY Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of “Tencent HY” are owned by Tencent or its affiliate.
+
+Qwen3-0.6B and sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20: Apache-2.0.txt
+Whisper Base: Whisper-LICENSE.txt

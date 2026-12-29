@@ -45,33 +45,18 @@ python -B tool/test_data.py
 python -B tool/build_city_pack.py
 ```
 
-数据库测试直接读取磁盘上的内置资料，跳过大型资源复制。flutter_gemma 和 sqlite3 的构建钩子可能首次下载主机原生库。Python 脚本生成 `build/samples/tokyo.sqlite` 测试样本。移动端安装的是 `assets/data/catalog.json` 登记的 `general.sqlite` 和 `jp-tokyo.sqlite`，修改后需更新版本、字节数和 SHA-256。
+数据库测试直接读取磁盘上的内置资料，跳过大型资源复制。llamadart 和 sqlite3 的构建钩子可能首次下载主机原生库。Python 脚本生成 `build/samples/tokyo.sqlite` 测试样本。移动端安装的是 `assets/data/catalog.json` 登记的 `general.sqlite` 和 `jp-tokyo.sqlite`，修改后需更新版本、字节数和 SHA-256。
 
 ## 3. 权重与真机构建
 
-从这里起在 `echopass/` 下执行。安装 Python 与 curl 后运行 `python tool/bundle_models.py`。脚本从 Hugging Face 固定版本串行下载 Whisper Base 和 Gemma 4 E2B，分块核验整份模型的 SHA-256。预期为 9 + 155 个分块，共 2,736,099,177 字节。
+在 echopass/ 下执行 `python tool/bundle_models.py`，需安装 Python 与 curl。串行校验并生成 assets/offline 下的 Whisper Base、HY-MT1.5 1.8B Q4_K_M、Qwen3 0.6B Q8_0、Zipformer 中英流式识别和 MeloTTS 中英朗读模型分块，共 139 块、2,180,102,892 字节。可用 `python tool/bundle_models.py --local-dir <两份GGUF所在目录>` 导入匹配校验值的原始文件。换机也可以复制该目录下的 .chunk 再跑脚本校验。保留同目录许可和声明文件，详见 [HY-MT 条款](assets/offline/HY-MT-LICENSE.txt)。
 
-已验证的 Gemma 版本为 6e5c4f1e。可用 `python tool/bundle_models.py --gemma-file <完整权重路径>` 导入该版本，校验通过后才替换旧分块。旧 APK 里的 c6a1202a 与当前 Android 运行库不兼容。换机也可复制旧电脑 `echopass/assets/models/*.chunk` 至同一目录，再执行脚本校验。下载中断可重跑，临时缓存位于 `build/weights/`。如有摘要错误，仅隔离对应模型的异常分块，保留许可文件。模型在手机安装后首次展开另需约 2.74 GB，请预留至少 3 GB。系统离线朗读还需要对应音色。
+`dart run tool/check_local_models.dart <两份GGUF所在目录>` 可在电脑绕过短句库直接测试翻译、候选排序和问答。仅对开发机计时，不代表手机。新版 Flutter 客户端不读取旧 assets/models 的 Gemma 权重。
 
 - Android 使用 JDK 17、compileSdk 36、minSdk 24、Gradle 8.14 和 AGP 8.11.1。原生依赖涉及 NDK 28.2.13676358 与 CMake 3.22.1。首次由 Flutter 生成本机配置。若缺少 Gradle 启动文件，可用已安装的 Gradle 8.14 在 android 目录执行 `gradle wrapper --gradle-version 8.14 --distribution-type bin`，保留已有分发摘要。可选镜像脚本为 `tool/android-mirrors.gradle`。
 - iOS 目标 16.0+，需要 macOS、完整 Xcode、CocoaPods 和设备签名。
 - 使用 `flutter devices` 查找 USB 真机，执行 `flutter run -d <设备ID>`。安卓 ARM64 调试构建可用 `flutter build apk --debug --target-platform android-arm64`。这些为待验证路径，Android release 当前仍使用调试签名。
 
-## 4. 可选 Windows 桌面体验
+## 4. 旧桌面原型
 
-`Preview.cmd` 启动独立 Python/Tk 原型，最新移动端视觉以第 1 节为准。原机 Python 3.10、LiteRT LM 0.20.1、CPU 两线程。先准备第 3 节的权重，然后执行 `python -m pip install --target ../.dev/lm litert-lm==0.20.1`。
-
-在 `echopass/` 下用 Python 运行以下代码，额外占用约 2.59 GB。
-
-```python
-from pathlib import Path
-import shutil
-parts = sorted(Path('assets/models').glob('gemma-4-E2B-it.litertlm.*.chunk'))
-assert len(parts) == 155
-with Path('../.dev/gemma.litertlm').open('wb') as out:
-    for part in parts:
-        with part.open('rb') as src:
-            shutil.copyfileobj(src, out)
-```
-
-执行 `python tool/local_ai.py` 验证推理。双击 `Preview.cmd` 打开桌面窗口。Python 原型与 Flutter 移动端的交互、历史记录各自独立。
+Preview.cmd 为独立的旧版 Python 原型，依赖原 Gemma 环境。v1.5 请使用上面的 Dart 工具测试推理，使用第 1 节的 Flutter 测试查看界面。
